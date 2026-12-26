@@ -11,6 +11,29 @@ Run it:
 
 Standard library only: no pip install, no build step, no CDN.
 
+## Chat with it via MCP
+
+`mcp_server.py` is a Model Context Protocol server over stdio (stdlib only). It
+exposes the app's tools to any MCP client — Hermes, Claude Desktop, Codex — so
+you can drive removals in a conversation instead of the browser. Register it:
+
+```bash
+hermes mcp add optouthq -- python3 ~/optout-hq/mcp_server.py
+# other clients: add the same command as a stdio MCP server in their config
+```
+
+Tools: `optout_status`, `optout_profile`, `optout_consent`, `optout_brokers`,
+`optout_broker`, `optout_draft_letters`, `optout_letters`, `optout_mark_sent`,
+`optout_reply`, `optout_chase`, `optout_followups`, `optout_verdict`,
+`optout_scan`, `optout_coverage`, `optout_gaps`, `optout_add_gap`,
+`optout_report`.
+
+## Version control
+
+Git repository at `github.com/Ncaofa1996/optout-hq` (private). `data/` and
+`data_sources/optery_reports/` are gitignored — personal info, requests,
+replies and screenshots never leave this Mac.
+
 ## Layout
 
 | File | What it does |
@@ -49,7 +72,7 @@ Standard library only: no pip install, no build step, no CDN.
 
 ## Daily routine
 
-`~/.hermes/scripts/optout_daily.py` runs on a Hermes cron (`optout-hq-daily`,
+`~/optout-hq/optout_daily.py` runs on a Hermes cron (`optout-hq-daily`,
 08:00 daily, `no_agent`, job `4d3cab834cf8`): it chases overdue requests with
 the engine and tops the draft queue back up to 5 letters. It prints a one-line
 summary only when it did something, so a quiet day delivers nothing. It talks
@@ -58,7 +81,7 @@ to the engine directly, so the web server does not need to be running.
 Run it by hand:
 
 ```bash
-python3 ~/.hermes/scripts/optout_daily.py
+python3 ~/optout-hq/optout_daily.py
 hermes cron run 4d3cab834cf8
 ```
 
