@@ -22,11 +22,19 @@ hermes mcp add optouthq -- python3 ~/optout-hq/mcp_server.py
 # other clients: add the same command as a stdio MCP server in their config
 ```
 
-Tools: `optout_status`, `optout_profile`, `optout_consent`, `optout_brokers`,
-`optout_broker`, `optout_draft_letters`, `optout_letters`, `optout_mark_sent`,
-`optout_reply`, `optout_chase`, `optout_followups`, `optout_verdict`,
-`optout_scan`, `optout_coverage`, `optout_gaps`, `optout_add_gap`,
-`optout_report`.
+Tools: `optout_status`, `optout_profile`, `optout_consent`, `optout_people`,
+`optout_person`, `optout_person_switch`, `optout_brokers`, `optout_broker`,
+`optout_draft_letters`, `optout_letters`, `optout_mark_sent`, `optout_reply`,
+`optout_chase`, `optout_followups`, `optout_verdict`, `optout_scan`,
+`optout_coverage`, `optout_gaps`, `optout_add_gap`, `optout_report`.
+
+## Multiple people
+
+Each person has an isolated folder under `data/people/<slug>/` (their own engine
+state, SQLite and screenshots) and a registry in `data/people.json` remembering
+who is active. The header's **+ Person** adds someone and the dropdown switches
+between them; `POST /api/person` and `POST /api/person/switch` do the same over
+the API. The daily cron currently acts on the *active* person only.
 
 ## Version control
 

@@ -9,7 +9,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT / 'data'
-DB_PATH = DATA / 'app.db'
 LOCK = threading.RLock()
 
 SCHEMA = """
@@ -49,16 +48,24 @@ CREATE TABLE IF NOT EXISTS scans (
 """
 
 
+def _db_path():
+    import people
+    slug = people.active()
+    return people.person_db(slug) if slug else (DATA / 'scratch.db')
+
+
 def _connect():
-    DATA.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH, timeout=10)
+    db = _db_path()
+    db.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(db, timeout=10)
     conn.row_factory = sqlite3.Row
+    conn.executescript(SCHEMA)
     return conn
 
 
 def init():
-    with LOCK, _connect() as conn:
-        conn.executescript(SCHEMA)
+    with LOCK:
+        _connect().close()
 
 
 def add_event(kind, message, broker=None, ref=None):

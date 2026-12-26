@@ -1,9 +1,10 @@
 """Adapter over the vendored f*ck_data_brokers engine.
 
 The engine is an unmodified copy of https://github.com/gary23w/f-ck_data_brokers
-(MIT) under vendor/fuck_data_brokers. Its state file lives in data/fdb_home.
-Everything here is a thin, JSON-friendly layer: the app never rewrites the
-engine, it only drives it through its own public functions.
+(MIT) under vendor/fuck_data_brokers. Its state file lives in the active
+person's folder (data/people/<slug>/fdb_home). Everything here is a thin,
+JSON-friendly layer: the app never rewrites the engine, it only drives it
+through its own public functions.
 """
 
 import json
@@ -14,24 +15,27 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT / 'data'
-FDB_HOME = DATA / 'fdb_home'
 DATA.mkdir(parents=True, exist_ok=True)
 
-# Pin the engine's home to this app's data folder. An inherited FDB_HOME from a
-# shell that used the CLI directly must not hijack the app's state.
-if os.environ.get('OPTOUTHQ_FDB_HOME'):
-    os.environ['FDB_HOME'] = os.environ['OPTOUTHQ_FDB_HOME']
-else:
-    os.environ.pop('FDB_HOME', None)
-    os.environ['FDB_HOME'] = str(FDB_HOME)
-
 sys.path.insert(0, str(ROOT / 'vendor'))
+
+import people  # noqa: E402
 
 from fuck_data_brokers import (  # noqa: E402
     clock, kinds, mailsettings, person, records, replies, roster, storage, tracker,
 )
 
 LOCK = threading.RLock()
+
+
+def _enter():
+    """Point the engine at the active person's home. The engine reads FDB_HOME
+    from the environment on every storage call (it does not cache it), so this
+    is enough to switch people without reloading anything."""
+    slug = people.active()
+    home = people.person_home(slug) if slug else (DATA / 'scratch')
+    home.mkdir(parents=True, exist_ok=True)
+    os.environ['FDB_HOME'] = str(home)
 
 
 class EngineError(Exception):
@@ -47,10 +51,12 @@ def _call(fn, *args, **kwargs):
 
 
 def load():
+    _enter()
     return storage.load()
 
 
 def save(state):
+    _enter()
     storage.save(state)
 
 
@@ -77,11 +83,13 @@ def _ensure_brokers(state):
 # --- profile ---------------------------------------------------------------
 
 def profile():
+    _enter()
     with LOCK:
         return storage.load().get('profile')
 
 
 def set_profile(name, email, city, region, country, place, email2=''):
+    _enter()
     with LOCK, storage.one_at_a_time():
         state = storage.load()
         _call(person.set_profile, state, name, email, city, region, country, place, email2 or '')
@@ -93,11 +101,13 @@ def set_profile(name, email, city, region, country, place, email2=''):
 # --- consent ---------------------------------------------------------------
 
 def consent_given():
+    _enter()
     with LOCK:
         return bool(storage.load().get('letters_warning_accepted'))
 
 
 def give_consent():
+    _enter()
     with LOCK, storage.one_at_a_time():
         state = storage.load()
         tracker.accept_letters_warning(state)
@@ -108,6 +118,7 @@ def give_consent():
 
 def catalogue():
     """Every broker in the person's list with the engine's own type and ways in."""
+    _enter()
     with LOCK:
         state = storage.load()
         out = []
@@ -130,6 +141,7 @@ def catalogue():
 
 def requests():
     """Latest request per broker, with the engine's own state words."""
+    _enter()
     with LOCK:
         state = storage.load()
         words = tracker.request_states(state)
@@ -157,6 +169,7 @@ def requests():
 
 
 def draft_letters(limit=20, kind='', match=''):
+    _enter()
     with LOCK, storage.one_at_a_time():
         state = storage.load()
         _ensure_brokers(state)
@@ -167,6 +180,7 @@ def draft_letters(limit=20, kind='', match=''):
 
 
 def draft_forms(limit=10, kind='', match=''):
+    _enter()
     with LOCK, storage.one_at_a_time():
         state = storage.load()
         _ensure_brokers(state)
@@ -178,6 +192,7 @@ def draft_forms(limit=10, kind='', match=''):
 
 
 def mark_sent(refs):
+    _enter()
     with LOCK, storage.one_at_a_time():
         state = storage.load()
         refs = list(refs or [])
@@ -188,6 +203,7 @@ def mark_sent(refs):
 
 def followups():
     """Queued follow-up mail (reminders, notices) that is not a first letter."""
+    _enter()
     with LOCK:
         state = storage.load()
         out = []
@@ -202,6 +218,7 @@ def followups():
 
 def chase():
     """Draft reminders for brokers that went quiet, and list where to complain."""
+    _enter()
     with LOCK, storage.one_at_a_time():
         state = storage.load()
         out = _call(tracker.chase, state)
@@ -213,6 +230,7 @@ def chase():
 def read_reply(ref, text):
     """Hand a broker's reply to the engine: it reads it, updates the request and
     drafts any answer it owes. Returns what it read plus the answer, if any."""
+    _enter()
     with LOCK, storage.one_at_a_time():
         state = storage.load()
         out = _call(replies.read_reply, state, ref, text)
@@ -222,6 +240,7 @@ def read_reply(ref, text):
 
 def set_outcome(ref, outcome):
     """Record what the broker said, by hand: done, no_record or refused."""
+    _enter()
     with LOCK, storage.one_at_a_time():
         state = storage.load()
         request = state['requests'].get(ref)
@@ -244,6 +263,7 @@ def set_outcome(ref, outcome):
 
 def add_broker(name, email, website=''):
     """Add one broker no list carries: saved in the state as key me-xxxx."""
+    _enter()
     with LOCK, storage.one_at_a_time():
         state = storage.load()
         _ensure_brokers(state)
@@ -253,6 +273,7 @@ def add_broker(name, email, website=''):
 
 
 def skip_broker(text, undo=False):
+    _enter()
     with LOCK, storage.one_at_a_time():
         state = storage.load()
         done = _call(roster.skip_brokers, state, text, undo)
@@ -261,6 +282,7 @@ def skip_broker(text, undo=False):
 
 
 def mail_configured():
+    _enter()
     try:
         return bool(mailsettings.load())
     except Exception:

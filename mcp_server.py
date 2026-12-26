@@ -23,6 +23,7 @@ import time
 # start the HTTP server (that only happens under __main__).
 import app
 import engine
+import people
 import store
 
 NAME = "optouthq"
@@ -107,6 +108,27 @@ def t_consent(_args):
     engine.give_consent()
     store.add_event('consent', 'Accepted the warning (via MCP)')
     return {'ok': True}
+
+
+def t_people(_args):
+    return {'people': people.list_people(), 'active': people.active()}
+
+
+def t_person(args):
+    slug = people.add(args.get('name', ''), args.get('email', ''), args.get('city', ''),
+                      args.get('region', ''), args.get('country', 'United States'),
+                      args.get('place', 'us_other'), args.get('email2', ''))
+    profile = engine.set_profile(args.get('name', ''), args.get('email', ''), args.get('city', ''),
+                                 args.get('region', ''), args.get('country', 'United States'),
+                                 args.get('place', 'us_other'), args.get('email2', ''))
+    store.add_event('profile', f"Profile created for {profile.get('name')} (via MCP)")
+    return {'slug': slug, 'profile': profile}
+
+
+def t_person_switch(args):
+    people.set_active(args.get('slug', ''))
+    store.add_event('switch', f"Switched active person to {args.get('slug')} (via MCP)")
+    return t_status({})
 
 
 def t_brokers(args):
@@ -251,6 +273,14 @@ TOOLS = [
       'region': {'type': 'string'}, 'country': {'type': 'string'}, 'place': {'type': 'string'},
       'email2': {'type': 'string'}}, t_profile),
     ('optout_consent', 'Accept the warning before the first batch of letters.', {}, t_consent),
+    ('optout_people', 'List the people in this install and which is active.',
+     {}, t_people),
+    ('optout_person', 'Add a new person and make them active (name, email, city, region, place).',
+     {'name': {'type': 'string'}, 'email': {'type': 'string'}, 'city': {'type': 'string'},
+      'region': {'type': 'string'}, 'country': {'type': 'string'}, 'place': {'type': 'string'},
+      'email2': {'type': 'string'}}, t_person),
+    ('optout_person_switch', 'Switch the active person by slug (from optout_people).',
+     {'slug': {'type': 'string'}}, t_person_switch),
     ('optout_brokers', 'Search/filter the broker list. Returns name, key, status, type, email.',
      {'q': {'type': 'string'}, 'status': {'type': 'string'}, 'type': {'type': 'string'},
       'size': {'type': 'integer'}}, t_brokers),

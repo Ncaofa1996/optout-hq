@@ -20,15 +20,20 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import engine
+import people
 import search_urls
 import shots
 import store
 
 ROOT = Path(__file__).resolve().parent
 STATIC = ROOT / 'static'
-SHOTS = ROOT / 'data' / 'shots'
 
 store.init()
+
+
+def _shots_dir():
+    slug = people.active()
+    return people.person_shots(slug) if slug else (ROOT / 'data' / 'shots')
 
 STATUS_META = {
     'new': {'label': 'Not started', 'tone': 'muted'},
@@ -207,7 +212,7 @@ def _scan_worker(targets, profile):
                 SCAN['current'] = row['name']
             url = row['search_url']
             stamp = time.strftime('%Y%m%d-%H%M%S')
-            path = SHOTS / f"{row['key']}-{stamp}.png"
+            path = _shots_dir() / f"{row['key']}-{stamp}.png"
             cap = shots.capture(url, path)
             page = shots.page_text(url)
             text = (page.get('text') or '').lower()
@@ -400,7 +405,7 @@ class Handler(BaseHTTPRequestHandler):
                 name = path[len('/shots/'):]
                 if '..' in name or '/' in name:
                     return self._json({'error': 'bad path'}, 400)
-                return self._file(SHOTS / name)
+                return self._file(_shots_dir() / name)
             if path == '/api/overview':
                 return self._json(overview())
             if path == '/api/brokers':
@@ -441,6 +446,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(optery_history.summary(rows))
             if path == '/api/followups':
                 return self._json({'items': engine.followups()})
+            if path == '/api/people':
+                return self._json({'people': people.list_people(), 'active': people.active()})
             if path == '/api/health':
                 return self._json({'ok': True, 'engine': 'fuck_data_brokers (vendored, unmodified)'})
             return self._json({'error': 'not found'}, 404)
@@ -455,6 +462,19 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urllib.parse.urlparse(self.path)
         path, body = parsed.path, self._body()
         try:
+            if path == '/api/person':
+                slug = people.add(body.get('name', ''), body.get('email', ''), body.get('city', ''),
+                                  body.get('region', ''), body.get('country', 'United States'),
+                                  body.get('place', 'us_other'), body.get('email2', ''))
+                profile = engine.set_profile(body.get('name', ''), body.get('email', ''), body.get('city', ''),
+                                             body.get('region', ''), body.get('country', 'United States'),
+                                             body.get('place', 'us_other'), body.get('email2', ''))
+                store.add_event('profile', f"Profile created for {profile.get('name')}")
+                return self._json({'slug': slug, 'profile': profile})
+            if path == '/api/person/switch':
+                people.set_active(body.get('slug', ''))
+                store.add_event('switch', f"Switched active person to {body.get('slug')}")
+                return self._json(overview())
             if path == '/api/profile':
                 profile = engine.set_profile(
                     body.get('name', ''), body.get('email', ''), body.get('city', ''),
@@ -516,7 +536,7 @@ class Handler(BaseHTTPRequestHandler):
                     url = 'https://' + url
                 if not url:
                     return self._json({'error': 'no page URL for this broker'}, 400)
-                path = SHOTS / f"{key}-{time.strftime('%Y%m%d-%H%M%S')}.png"
+                path = _shots_dir() / f"{key}-{time.strftime('%Y%m%d-%H%M%S')}.png"
                 cap = shots.capture(url, path)
                 if not cap.get('ok'):
                     return self._json({'error': cap.get('error', 'capture failed')}, 502)

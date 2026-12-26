@@ -9,6 +9,9 @@ const STATE = {
   dir: { q: '', type: '', page: 1 },
   scan: null,
   optery: null,
+  people: [],
+  active: null,
+  newPerson: false,
   pollTimer: null,
 };
 
@@ -59,14 +62,15 @@ async function api(path, options) {
 
 /* ---------- profile modal ---------- */
 
-async function openProfile() {
+async function openProfile(mode) {
   const places = await api('/api/places');
-  const profile = (STATE.overview && STATE.overview.profile) || {};
-  const options = places.map(p => `<option value="${esc(p.value)}" ${p.value === (profile.place || 'texas') ? 'selected' : ''}>${esc(p.label)}</option>`).join('');
+  const isNew = mode === 'new';
+  const profile = isNew ? {} : ((STATE.overview && STATE.overview.profile) || {});
+  const options = places.map(p => `<option value="${esc(p.value)}" ${p.value === (profile.place || (isNew ? 'us_other' : 'texas')) ? 'selected' : ''}>${esc(p.label)}</option>`).join('');
   $('#modal').innerHTML = `
     <div class="modal">
       <div class="spread" style="margin-bottom:6px">
-        <h2 style="margin:0;font-size:20px">${profile.name ? 'Edit profile' : 'Set up your profile'}</h2>
+        <h2 style="margin:0;font-size:20px">${isNew ? 'Add a person' : (profile.name ? 'Edit profile' : 'Set up your profile')}</h2>
         <button class="btn ghost" data-act="close-modal">Close</button>
       </div>
       <p class="muted" style="margin-top:0">The engine keeps your answers on this computer. No street address, no birthday, no ID.</p>
@@ -83,9 +87,10 @@ async function openProfile() {
       </div>
       <div class="row" style="margin-top:18px;justify-content:flex-end">
         <button class="btn" data-act="close-modal">Cancel</button>
-        <button class="btn primary" data-act="save-profile">Save profile</button>
+        <button class="btn primary" data-act="save-profile" data-new="${isNew ? '1' : ''}">${isNew ? 'Create person' : 'Save profile'}</button>
       </div>
     </div>`;
+  STATE.newPerson = isNew;
   $('#modal').classList.remove('hidden');
 }
 
@@ -98,11 +103,17 @@ async function saveProfile() {
     region: $('#p-region').value.trim(), country: $('#p-country').value.trim(),
     place: $('#p-place').value,
   };
-  const data = await api('/api/profile', body);
+  const isNew = STATE.newPerson;
+  const data = await api(isNew ? '/api/person' : '/api/profile', body);
   closeModal();
-  toast(data.optery_applied
-    ? `Profile saved. ${data.optery_applied} broker verdict(s) imported from your Optery reports.`
-    : 'Profile saved. Broker list ready: ' + (STATE.overview ? STATE.overview.kpis.sites : '') + ' sites.');
+  STATE.newPerson = false;
+  if (isNew) {
+    toast(`Added ${data.profile.name}. Broker list ready.`);
+  } else {
+    toast(data.optery_applied
+      ? `Profile saved. ${data.optery_applied} broker verdict(s) imported from your Optery reports.`
+      : 'Profile saved. Broker list ready: ' + (STATE.overview ? STATE.overview.kpis.sites : '') + ' sites.');
+  }
   await reload();
   return data;
 }
@@ -111,10 +122,19 @@ async function saveProfile() {
 
 function renderWho(o) {
   const p = o.profile;
-  if (!p) { $('#who').innerHTML = `<button class="btn small" data-act="open-profile">Set up profile</button>`; return; }
-  const initials = p.name.split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase();
-  $('#who').innerHTML = `<span class="avatar">${esc(initials)}</span><span>${esc(p.name)}<br><small>${esc(p.city || '')}${p.region ? ', ' + esc(p.region) : ''}</small></span>
+  const people = STATE.people || [];
+  const active = STATE.active;
+  const opts = people.map(x => `<option value="${esc(x.slug)}" ${x.slug === active ? 'selected' : ''}>${esc(x.name)}</option>`).join('');
+  const switcher = people.length > 1 ? `<select id="who-switch" title="Switch person" style="min-width:0">${opts}</select>` : '';
+  let who;
+  if (!p) {
+    who = `<button class="btn small" data-act="open-profile">Set up profile</button>`;
+  } else {
+    const initials = p.name.split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase();
+    who = `<span class="avatar">${esc(initials)}</span><span>${esc(p.name)}<br><small>${esc(p.city || '')}${p.region ? ', ' + esc(p.region) : ''}</small></span>
     <button class="btn small" data-act="open-profile">Edit</button>`;
+  }
+  $('#who').innerHTML = `<button class="btn small" data-act="new-person">+ Person</button>${switcher}${who}`;
 }
 
 function setActiveNav() {
@@ -686,6 +706,9 @@ async function reload() {
   STATE.overview = await api('/api/overview');
   STATE.scan = await api('/api/scan');
   STATE.optery = await api('/api/optery');
+  const peopleData = await api('/api/people');
+  STATE.people = peopleData.people || [];
+  STATE.active = peopleData.active;
   renderWho(STATE.overview);
   if (STATE.scan && STATE.scan.running && !STATE.pollTimer) {
     STATE.pollTimer = setInterval(async () => {
@@ -724,6 +747,12 @@ function route() {
 async function act(name, node, ev) {
   try {
     if (name === 'open-profile') return openProfile();
+    if (name === 'new-person') return openProfile('new');
+    if (name === 'person-switch') {
+      await api('/api/person/switch', { slug: node.value });
+      toast('Switched person.');
+      return reload();
+    }
     if (name === 'close-modal') return closeModal();
     if (name === 'save-profile') return saveProfile();
     if (name === 'close-drawer') return closeDrawer();
@@ -867,6 +896,10 @@ async function act(name, node, ev) {
     node.textContent = node.dataset.act;
   }
 }
+
+document.addEventListener('change', (ev) => {
+  if (ev.target.id === 'who-switch') act('person-switch', ev.target);
+});
 
 document.addEventListener('click', (ev) => {
   const target = ev.target.closest('[data-act]');
