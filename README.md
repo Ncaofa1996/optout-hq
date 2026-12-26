@@ -1,0 +1,136 @@
+# OptOutHQ
+
+A local dashboard for removing yourself from data brokers, built around the
+`gary23w/f-ck_data_brokers` engine (MIT). It drafts the legal requests, keeps
+the per-broker state, and shows you where every site stands.
+
+Run it:
+
+    ./run.sh                 # http://127.0.0.1:8787
+    python3 app.py --port 9000
+
+Standard library only: no pip install, no build step, no CDN.
+
+## Layout
+
+| File | What it does |
+| --- | --- |
+| `app.py` | HTTP server + JSON API + printable report |
+| `engine.py` | Bridge to the vendored engine (its exception type becomes `EngineError`) |
+| `store.py` | SQLite (`data/app.db`): events, verdicts, proof snapshots, scan runs |
+| `shots.py` | Headless Chrome screenshot + rendered page text |
+| `search_urls.py` | Best-effort people-search URL templates (assisted check) |
+| `coverage.py` | Compares your list with EasyOptOuts and Optery's public directory |
+| `static/` | Single-page UI (HTML/CSS/JS, hash routing) |
+| `vendor/fuck_data_brokers/` | Unmodified upstream engine, LICENSE kept |
+| `data_sources/` | Captured third-party lists (EasyOptOuts sites, Optery directory) |
+| `data/` | Runtime: `fdb_home/` engine state, `app.db`, `shots/` |
+
+## What it does
+
+- **Profile**: name, email, city, state, place (which privacy law the letters cite).
+- **Exposure Report**: every broker in your region's list with a status and proof.
+- **Removals**: draft email letters and form sheets with the engine, copy them,
+  mark them sent; the engine starts its reply clock on each one.
+- **Exposure check (assisted)**: a best-effort search link per people-search
+  brand, a headless screenshot for proof, an auto-verdict marked as heuristic,
+  and a manual override (found / not found / reappeared).
+- **Broker Directory**: search the list, see how each site takes an opt-out.
+- **Progress Report**: printable page at `/api/report`.
+
+## What it does not do
+
+- It does not send email. Letters are drafted and marked sent; sending is the
+  engine's own `send`/`inbox` path with your mailbox configured.
+- It does not scan people-search sites reliably. Those sites are Cloudflare-gated
+  or change their URLs; the check is assisted, never advertised as automated.
+- A sent letter is not a deletion. "Removed" means the broker said so (engine
+  `done`) or you verified it. "No record" means they hold nothing.
+
+## Daily routine
+
+`~/.hermes/scripts/optout_daily.py` runs on a Hermes cron (`optout-hq-daily`,
+08:00 daily, `no_agent`, job `4d3cab834cf8`): it chases overdue requests with
+the engine and tops the draft queue back up to 5 letters. It prints a one-line
+summary only when it did something, so a quiet day delivers nothing. It talks
+to the engine directly, so the web server does not need to be running.
+
+Run it by hand:
+
+```bash
+python3 ~/.hermes/scripts/optout_daily.py
+hermes cron run 4d3cab834cf8
+```
+
+## Proof pairs
+
+Every broker drawer has **Capture "before" shot** and **Capture "after" shot**.
+The exposure scan writes `before` shots automatically; the `after` shot is the
+receipt you take once the broker says the record is gone. `GET /api/proofs`
+pairs the latest before that precedes the latest after for each broker, the
+Exposure Report shows them side by side with the number of days between them,
+and `/api/report` prints the same pairs.
+
+The shot response carries `blocked` (from `shots.page_text`): if the page was a
+Cloudflare wall the app says so, because a screenshot of a block page proves
+nothing.
+
+## Coverage comparison
+
+- DeleteMe (joindeleteme.com/sites-we-remove-from, captured 2026-12-26): page
+  says 969 brokers, 957 domains parsed into `data_sources/deleteme_domains.json`.
+  132 of them (13.8%) are in the engine's list; 825 are DeleteMe-only; the
+  engine has 1,190 domains DeleteMe does not list. DeleteMe's list includes
+  consumer accounts (airbnb.com) as well as brokers, and lists parent
+  companies' brands under one operator (AdvancedBackgroundChecks and
+  FastPeopleSearch are both "Mississippi Tornado Alley, LLC").
+- **Optery's open directory** (github.com/optery/optery-data-brokers-directory,
+  `data/data-brokers.json`, captured 2026-12-26): 942 brokers, 794 with a privacy
+  email, 514 with an opt-out URL, typed (People Search, Marketing, B2B Lead
+  Generation, ...). 492 are already in the engine's list; 450 are not, and 322
+  of those carry an email a request can go to. `gap.gaps()` builds that
+  worklist; the "Coverage gaps" card in Broker Directory lists it and an **Add**
+  button saves the broker through `roster.add_broker` (key `me-xxxx`), after
+  which it drafts and tracks like any other. `POST /api/gaps/add` does the same.
+- **Optery's dishonorable list** (help.optery.com, captured 2026-12-26): 20
+  brokers they call dishonorable ("Not covered by Optery"). Two are in this
+  app's list - Intelius and TruthFinder - and both are people-search sites that
+  already appear in the July exposure report.
+- **Frontline Privacy** (frontlineprivacy.com/data-brokers) is a JS-rendered
+  page: its HTML carries only 6 domain-shaped tokens, so there is nothing to
+  compare without a browser. **Offlist** (offlist.me/search?category=brokers) is
+  a JS app with no static list either.
+- Incogni advertises 420+ data brokers but publishes no enumerable list
+  (`/data-brokers` redirects to a blog guide covering 85+), so it is cited for
+  scale and not compared domain by domain.
+- EasyOptOuts (easyoptouts.com/sites, captured 2026-12-26): 226 domains listed;
+  76 also in this list (33.6%); 150 only theirs (mostly state court-records and
+  arrest sites); 1,246 extra domains in this list.
+- Optery's public directory (optery.com/data-brokers, captured 2026-12-26): 954
+  profiles; 248 match by company name (26%); 706 only theirs; 870 extra in ours.
+  Name matching is approximate.
+
+## Optery account and reports
+
+The paid Optery dashboard (app.optery.com) sits behind a reCAPTCHA that fails in
+headless automation ("Unable to validate captcha"). Logging in requires a real
+browser window. The public directory above needs no login.
+
+Three Optery PDFs are parsed into `data_sources/optery_reports/parsed.json`
+(source text beside it, from `pdftotext -layout`):
+
+| Report | Date | What it says |
+| --- | --- | --- |
+| Progress update email | 2026-07-20 | 403 covered, 81 removed, 279 not found, 24 pending, 19 in progress |
+| Removal report | 2026-05 | 366 removed/not found, 11 screenshot pairs; 11 brokers itemized |
+| Exposure report | 2026-07-30 | 15 matched profiles still exposed (Core 4, Extended 4, Ultimate 7) |
+
+The dashboard shows that history and an **Import into tracking** button
+(`POST /api/optery/apply`): exposed items become `found` verdicts, the May
+removals become `clear`, each with the report date in the note. Names that do
+not match a broker in the list are shown as unmatched rather than guessed.
+
+## Attribution
+
+Engine: https://github.com/gary23w/f-ck_data_brokers (MIT, see
+`vendor/fuck_data_brokers/LICENSE`).

@@ -1,0 +1,26 @@
+{
+ "source": "help.optery.com/en/article/the-dishonorable-data-broker-list-13ykn8r, captured 2026-12-26",
+ "note": "Optery's 'Not Covered by Optery' dishonorable brokers: firms they say ignore requests, confirm deletions that are not done, block automation or demand payment. The article also mentions a 'Covered by Optery' group that is not rendered in the page text.",
+ "not_covered_by_optery": [
+  "IDCrawl",
+  "CallerCenter.com",
+  "Intelius",
+  "PeopleFinderFree",
+  "PeopleByName",
+  "PeekYou",
+  "SocialCatfish",
+  "Absolute People Search",
+  "Veripages",
+  "AllAreaCodes",
+  "VoterRecords.com",
+  "SignalHire",
+  "ConfidentialPhoneLookup",
+  "uFind.name",
+  "ZabaSearch",
+  "US Search",
+  "Addresses.com",
+  "InstantCheckmate",
+  "ReversePhoneLookup",
+  "TruthFinder"
+ ]
+}

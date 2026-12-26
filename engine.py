@@ -1,0 +1,271 @@
+"""Adapter over the vendored f*ck_data_brokers engine.
+
+The engine is an unmodified copy of https://github.com/gary23w/f-ck_data_brokers
+(MIT) under vendor/fuck_data_brokers. Its state file lives in data/fdb_home.
+Everything here is a thin, JSON-friendly layer: the app never rewrites the
+engine, it only drives it through its own public functions.
+"""
+
+import json
+import os
+import sys
+import threading
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+DATA = ROOT / 'data'
+FDB_HOME = DATA / 'fdb_home'
+DATA.mkdir(parents=True, exist_ok=True)
+
+# Pin the engine's home to this app's data folder. An inherited FDB_HOME from a
+# shell that used the CLI directly must not hijack the app's state.
+if os.environ.get('OPTOUTHQ_FDB_HOME'):
+    os.environ['FDB_HOME'] = os.environ['OPTOUTHQ_FDB_HOME']
+else:
+    os.environ.pop('FDB_HOME', None)
+    os.environ['FDB_HOME'] = str(FDB_HOME)
+
+sys.path.insert(0, str(ROOT / 'vendor'))
+
+from fuck_data_brokers import (  # noqa: E402
+    clock, kinds, mailsettings, person, records, replies, roster, storage, tracker,
+)
+
+LOCK = threading.RLock()
+
+
+class EngineError(Exception):
+    """A refusal the engine gave in plain words (shown to the person as-is)."""
+
+
+def _call(fn, *args, **kwargs):
+    from fuck_data_brokers import errors
+    try:
+        return fn(*args, **kwargs)
+    except errors.Oops as problem:
+        raise EngineError(str(problem)) from None
+
+
+def load():
+    return storage.load()
+
+
+def save(state):
+    storage.save(state)
+
+
+def _offline_brokers(state):
+    """Fallback when no registry is reachable: the list shipped inside the package."""
+    from fuck_data_brokers import registry
+    shipped = json.loads(registry.BUNDLED_LIST.read_text(encoding='utf-8'))
+    found = registry.usable(shipped.get('brokers') or {})
+    roster.take(state, found)
+    state['lists'] = registry.shipped()
+
+
+def _ensure_brokers(state):
+    if state.get('brokers'):
+        return
+    try:
+        roster.load_brokers(state)
+    except Exception:
+        _offline_brokers(state)
+        if not state.get('brokers'):
+            raise EngineError('Could not build the broker list. Check the connection and try again.')
+
+
+# --- profile ---------------------------------------------------------------
+
+def profile():
+    with LOCK:
+        return storage.load().get('profile')
+
+
+def set_profile(name, email, city, region, country, place, email2=''):
+    with LOCK, storage.one_at_a_time():
+        state = storage.load()
+        _call(person.set_profile, state, name, email, city, region, country, place, email2 or '')
+        _ensure_brokers(state)
+        storage.save(state)
+        return state['profile']
+
+
+# --- consent ---------------------------------------------------------------
+
+def consent_given():
+    with LOCK:
+        return bool(storage.load().get('letters_warning_accepted'))
+
+
+def give_consent():
+    with LOCK, storage.one_at_a_time():
+        state = storage.load()
+        tracker.accept_letters_warning(state)
+        storage.save(state)
+
+
+# --- catalogue -------------------------------------------------------------
+
+def catalogue():
+    """Every broker in the person's list with the engine's own type and ways in."""
+    with LOCK:
+        state = storage.load()
+        out = []
+        for key, broker in state.get('brokers', {}).items():
+            out.append({
+                'key': key,
+                'name': broker.get('name', key),
+                'website': broker.get('website', ''),
+                'rights_url': broker.get('rights_url', ''),
+                'email': broker.get('email', ''),
+                'type': kinds.kind(key, broker),
+                'ways': kinds.optout(key, broker),
+                'business': bool(broker.get('business')),
+                'skipped': broker.get('left_out') or key in set(state.get('skip', ())),
+            })
+        return out
+
+
+# --- requests --------------------------------------------------------------
+
+def requests():
+    """Latest request per broker, with the engine's own state words."""
+    with LOCK:
+        state = storage.load()
+        words = tracker.request_states(state)
+        out = {}
+        for ref, request in state.get('requests', {}).items():
+            key = request.get('broker')
+            item = {
+                'ref': ref,
+                'broker': key,
+                'state': request.get('state', ''),
+                'words': words.get(ref, request.get('state', '')),
+                'subject': request.get('subject', ''),
+                'body': request.get('body', ''),
+                'sent_at': request.get('sent_at') or 0,
+                'due_at': request.get('due_at') or 0,
+                'via': request.get('via', ''),
+                'form': records.form_waiting(request),
+                'log': request.get('log', [])[-5:],
+                'answers': len(request.get('answers', []) or []),
+            }
+            previous = out.get(key)
+            if previous is None or (item['sent_at'], item['ref']) > (previous['sent_at'], previous['ref']):
+                out[key] = item
+        return out
+
+
+def draft_letters(limit=20, kind='', match=''):
+    with LOCK, storage.one_at_a_time():
+        state = storage.load()
+        _ensure_brokers(state)
+        made = _call(tracker.prepare, state, int(limit), match or '', confirm=lambda: True, kind=kind or '')
+        storage.save(state)
+        return [{'ref': r['ref'], 'broker': r['broker'],
+                 'name': state['brokers'][r['broker']]['name']} for r in made]
+
+
+def draft_forms(limit=10, kind='', match=''):
+    with LOCK, storage.one_at_a_time():
+        state = storage.load()
+        _ensure_brokers(state)
+        made = tracker.prepare_forms(state, int(limit), match or '', False, kind or '')
+        # forms live as draft requests with via=form
+        storage.save(state)
+        return [{'ref': r['ref'], 'broker': r['broker'],
+                 'name': state['brokers'][r['broker']]['name']} for r in made]
+
+
+def mark_sent(refs):
+    with LOCK, storage.one_at_a_time():
+        state = storage.load()
+        refs = list(refs or [])
+        done = _call(tracker.record_sent, state, refs)
+        storage.save(state)
+        return done
+
+
+def followups():
+    """Queued follow-up mail (reminders, notices) that is not a first letter."""
+    with LOCK:
+        state = storage.load()
+        out = []
+        for item in records.unsent(state):
+            if item['label'] == 'request':
+                continue
+            out.append({'ref': item['ref'], 'label': item['label'], 'to': item['to'], 'broker': item['broker'],
+                        'subject': item['subject'], 'body': item['body'],
+                        'name': item['ref'] + ':' + item['label']})
+        return out
+
+
+def chase():
+    """Draft reminders for brokers that went quiet, and list where to complain."""
+    with LOCK, storage.one_at_a_time():
+        state = storage.load()
+        out = _call(tracker.chase, state)
+        storage.save(state)
+        return {'reminders': len(out['reminders']), 'complaints': out['complaints'][:20],
+                'complaint_count': len(out['complaints'])}
+
+
+def read_reply(ref, text):
+    """Hand a broker's reply to the engine: it reads it, updates the request and
+    drafts any answer it owes. Returns what it read plus the answer, if any."""
+    with LOCK, storage.one_at_a_time():
+        state = storage.load()
+        out = _call(replies.read_reply, state, ref, text)
+        storage.save(state)
+        return {k: out.get(k) for k in ('ref', 'broker', 'kind', 'meaning', 'answer', 'their_ref')}
+
+
+def set_outcome(ref, outcome):
+    """Record what the broker said, by hand: done, no_record or refused."""
+    with LOCK, storage.one_at_a_time():
+        state = storage.load()
+        request = state['requests'].get(ref)
+        if not request:
+            raise EngineError('No request with reference ' + str(ref))
+        if outcome not in ('done', 'no_record', 'refused'):
+            raise EngineError('outcome must be done, no_record or refused')
+        words = {'done': 'Marked deleted by hand (broker said so).',
+                 'no_record': 'Marked: they hold nothing (by hand).',
+                 'refused': 'Marked refused (by hand).'}[outcome]
+        request['state'] = outcome
+        records.log(request, words)
+        try:
+            records.clear_mail(state, lambda item: item['ref'] == ref, sent=False)
+        except Exception:
+            pass
+        storage.save(state)
+        return request['state']
+
+
+def add_broker(name, email, website=''):
+    """Add one broker no list carries: saved in the state as key me-xxxx."""
+    with LOCK, storage.one_at_a_time():
+        state = storage.load()
+        _ensure_brokers(state)
+        key = _call(roster.add_broker, state, name, email, website)
+        storage.save(state)
+        return key
+
+
+def skip_broker(text, undo=False):
+    with LOCK, storage.one_at_a_time():
+        state = storage.load()
+        done = _call(roster.skip_brokers, state, text, undo)
+        storage.save(state)
+        return done
+
+
+def mail_configured():
+    try:
+        return bool(mailsettings.load())
+    except Exception:
+        return False
+
+
+def now():
+    return clock.now()
