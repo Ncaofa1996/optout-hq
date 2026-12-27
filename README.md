@@ -80,11 +80,15 @@ replies and screenshots never leave this Mac.
 
 ## Daily routine
 
-`~/optout-hq/optout_daily.py` runs on a Hermes cron (`optout-hq-daily`,
+`~/optout-hq/optout_daily.py` (versioned) runs on a Hermes cron (`optout-hq-daily`,
 08:00 daily, `no_agent`, job `4d3cab834cf8`): it chases overdue requests with
 the engine and tops the draft queue back up to 5 letters. It prints a one-line
 summary only when it did something, so a quiet day delivers nothing. It talks
 to the engine directly, so the web server does not need to be running.
+
+Hermes `no_agent` scripts must live inside `~/.hermes/scripts`, so
+`~/.hermes/scripts/optout_daily.py` is a one-line wrapper that runs the tracked
+copy. Edit `~/optout-hq/optout_daily.py`, never the wrapper.
 
 Run it by hand:
 
