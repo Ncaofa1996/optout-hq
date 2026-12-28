@@ -51,7 +51,10 @@ function toast(message, isError) {
 async function api(path, options) {
   const res = await fetch(path, options ? {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      'X-OptOut-Token': $('meta[name="optout-token"]').content,
+    },
     body: JSON.stringify(options),
   } : {});
   let data = null;
@@ -66,7 +69,8 @@ async function openProfile(mode) {
   const places = await api('/api/places');
   const isNew = mode === 'new';
   const profile = isNew ? {} : ((STATE.overview && STATE.overview.profile) || {});
-  const options = places.map(p => `<option value="${esc(p.value)}" ${p.value === (profile.place || (isNew ? 'us_other' : 'texas')) ? 'selected' : ''}>${esc(p.label)}</option>`).join('');
+  const options = `<option value="auto" ${profile.place ? '' : 'selected'}>Work it out from my state (recommended)</option>`
+    + places.map(p => `<option value="${esc(p.value)}" ${p.value === profile.place ? 'selected' : ''}>${esc(p.label)}</option>`).join('');
   $('#modal').innerHTML = `
     <div class="modal">
       <div class="spread" style="margin-bottom:6px">
@@ -78,11 +82,12 @@ async function openProfile(mode) {
         <label class="field full">Full legal name<input id="p-name" value="${esc(profile.name || '')}" placeholder="Jane Doe"></label>
         <label class="field">Email (brokers reply here)<input id="p-email" type="email" value="${esc(profile.email || '')}" placeholder="you@example.com"></label>
         <label class="field">Other emails brokers may hold (optional)<input id="p-email2" value="${esc(profile.email2 || '')}" placeholder="old@example.com"></label>
-        <label class="field">City<input id="p-city" value="${esc(profile.city || '')}" placeholder="Austin"></label>
-        <label class="field">State / region<input id="p-region" value="${esc(profile.region || '')}" placeholder="TX"></label>
+        <label class="field">City<input id="p-city" value="${esc(profile.city || '')}" placeholder="Cleveland"></label>
+        <label class="field">State / region<input id="p-region" value="${esc(profile.region || '')}" placeholder="Ohio"></label>
         <label class="field full">Country or territory<input id="p-country" value="${esc(profile.country || 'United States')}"></label>
         <label class="field full">Where you live (decides which privacy law the letters cite)
           <select id="p-place">${options}</select>
+          <small class="muted">Some states, such as Ohio, have no privacy law to cite. Letters there rely on the broker's own privacy policy.</small>
         </label>
       </div>
       <div class="row" style="margin-top:18px;justify-content:flex-end">
@@ -188,7 +193,7 @@ function viewDashboard() {
     </div>`;
   }
   const k = o.kpis;
-  const handled = k.removed + k.no_record + k.in_progress + k.drafts;
+  const handled = k.verified + k.claimed + k.no_record + k.in_progress + k.drafts;
   const pct = Math.min(100, 100 * handled / Math.max(1, k.sites));
   const scan = STATE.scan || {};
   const scanRunning = scan.running;
@@ -205,18 +210,26 @@ function viewDashboard() {
     </div>
   </div>
 
+  ${k.review ? `
+  <div class="banner"><div>
+    <b>${k.review} scanned site${k.review === 1 ? ' needs' : 's need'} your review</b>
+    <p>The scan saves a screenshot and a hint. A namesake or a dead page can look like an answer, so only you decide what counts.</p>
+    <button class="btn" data-act="show-review">Review them</button>
+  </div></div>` : ''}
+
   <div class="grid kpis">
     <div class="card kpi"><div class="n">${k.sites}</div><div class="l">Sites tracked</div><div class="hint">${k.people_search} people-search</div></div>
     <div class="card kpi tone-danger"><div class="n">${k.exposed}</div><div class="l">Exposed</div><div class="hint">${k.scanned} sites scanned</div></div>
     <div class="card kpi tone-info"><div class="n">${k.in_progress}</div><div class="l">In progress</div><div class="hint">${k.overdue} overdue for a chase</div></div>
-    <div class="card kpi tone-good"><div class="n">${k.removed}</div><div class="l">Removed</div><div class="hint">broker confirmed</div></div>
+    <div class="card kpi tone-good"><div class="n">${k.verified}</div><div class="l">Verified gone</div><div class="hint">you looked afterwards</div></div>
+    <div class="card kpi tone-info"><div class="n">${k.claimed}</div><div class="l">Broker says removed</div><div class="hint">check to verify</div></div>
     <div class="card kpi tone-good"><div class="n">${k.no_record}</div><div class="l">No record</div><div class="hint">they hold nothing</div></div>
     <div class="card kpi tone-warn"><div class="n">${k.drafts}</div><div class="l">Drafts &amp; forms</div><div class="hint">waiting on you</div></div>
   </div>
 
   ${scanRunning ? `
   <div class="card scan-card" style="margin-bottom:18px">
-    <b>Scanning</b>
+    <b>Scanning${scan.person ? ' for ' + esc(scan.person) : ''}</b>
     <span class="muted">${esc(scan.current || '')}</span>
     <div class="progress"><div style="width:${pctScan}%"></div></div>
     <span class="muted nowrap">${scan.done}/${scan.total}</span>
@@ -228,9 +241,9 @@ function viewDashboard() {
         <h3 style="margin:0;font-size:15px">Removal pipeline</h3>
         <span class="muted">${handled} of ${k.sites} sites handled</span>
       </div>
-      <div class="pipe-track" style="margin:12px 0 18px"><div class="pipe-fill removed" style="width:${pct.toFixed(1)}%"></div></div>
+      <div class="pipe-track" style="margin:12px 0 18px"><div class="pipe-fill verified" style="width:${pct.toFixed(1)}%"></div></div>
       ${pipelineHtml(o.pipeline)}
-      <p class="muted" style="font-size:12px;margin:14px 0 0">A sent letter is not a deletion. Removed means the broker said so or you verified it.</p>
+      <p class="muted" style="font-size:12px;margin:14px 0 0">A sent letter is not a deletion, and "Broker says removed" is only their claim. Look at the listing, then mark it to verify.</p>
     </div>
 
     <div class="card">
@@ -285,7 +298,7 @@ async function viewExposure() {
         <figure><img class="shot" src="/shots/${esc(p.after.photo)}" alt="after"><figcaption>After${p.after.note ? ' &middot; ' + esc(p.after.note) : ''}</figcaption></figure>
       </div>
     </div>`).join('');
-  const statuses = ['', 'exposed', 'clear', 'draft', 'form_ready', 'in_progress', 'removed', 'no_record', 'reappeared', 'refused', 'bounced', 'id_wall', 'skipped', 'new'];
+  const statuses = ['', 'review', 'exposed', 'still_listed', 'clear', 'draft', 'form_ready', 'in_progress', 'claimed', 'verified', 'no_record', 'reappeared', 'refused', 'bounced', 'id_wall', 'skipped', 'new'];
   const types = (o.types || []).map(t => t.type);
   const rows = data.rows.map(r => `
     <tr class="clickable" data-key="${esc(r.key)}">
@@ -629,7 +642,8 @@ async function openBroker(key) {
         <dt>Email</dt><dd>${r.email ? esc(r.email) : '<span class="muted">none, web form only</span>'}</dd>
         <dt>How to opt out</dt><dd>${esc((r.ways || []).join(', '))}</dd>
         <dt>Request</dt><dd>${r.ref ? esc(r.ref) : '--'}${r.sent_at ? ' &middot; sent ' + esc(fmtDate(r.sent_at)) : ''}${r.due_at ? ' &middot; reply due ' + esc(fmtDate(r.due_at)) : ''}</dd>
-        <dt>Verdict</dt><dd>${r.verdict ? esc(r.verdict) : '<span class="muted">not checked</span>'}</dd>
+        <dt>Verdict</dt><dd>${r.verdict ? esc(r.verdict) + ` <span class="muted">(${r.verdict_by === 'optery' ? 'from an Optery report' : 'set by you'}, ${esc(fmtDate(r.verdict_at))})</span>` : '<span class="muted">not checked by you</span>'}</dd>
+        ${r.suggestion ? `<dt>Scan hint</dt><dd>${esc(r.suggestion_why)} <span class="muted">(${esc(fmtDate(r.suggestion_at))}, not a result)</span></dd>` : ''}
       </dl>
 
       <div class="row">
@@ -638,7 +652,7 @@ async function openBroker(key) {
       </div>
       ${r.search_url ? `<p class="muted" style="font-size:11px;margin:8px 0 0">Search links are best effort: brokers change them. If it fails, search the broker's own site.</p>` : ''}
 
-      <div class="section-title">Exposure verdict</div>
+      <div class="section-title">${r.status === 'claimed' ? 'Is it really gone? Look at the listing, then choose' : 'Exposure verdict: what did you see?'}</div>
       <div class="row">
         <button class="btn small danger" data-act="verdict" data-key="${esc(r.key)}" data-verdict="found">Found listing</button>
         <button class="btn small" data-act="verdict" data-key="${esc(r.key)}" data-verdict="clear">Not found</button>
@@ -715,7 +729,7 @@ async function reload() {
       STATE.scan = await api('/api/scan');
       if (!STATE.scan.running) {
         clearInterval(STATE.pollTimer); STATE.pollTimer = null;
-        toast(`Scan finished: ${STATE.scan.found} found, ${STATE.scan.blocked} blocked.`);
+        toast(`Scan finished: ${STATE.scan.done} site(s) need your review, ${STATE.scan.blocked} blocked.`);
         await reload();
       } else if (STATE.view === 'dashboard') {
         render();
@@ -757,6 +771,12 @@ async function act(name, node, ev) {
     if (name === 'save-profile') return saveProfile();
     if (name === 'close-drawer') return closeDrawer();
     if (name === 'open-broker') return openBroker(node.dataset.key);
+    if (name === 'show-review') {
+      STATE.filters = { q: '', status: 'review', type: '', page: 1 };
+      if (STATE.view === 'exposure') return render();
+      location.hash = '#/exposure';
+      return;
+    }
     if (name === 'accept-consent') {
       await api('/api/consent', {});
       toast('Drafting enabled.');

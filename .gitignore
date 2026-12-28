@@ -1,5 +1,6 @@
-data/
-data_sources/optery_reports/
+# Only the top-level folder: vendor/fuck_data_brokers/data is part of the engine.
+/data/
+/data_sources/optery_reports/
 __pycache__/
 *.pyc
 .DS_Store

@@ -7,6 +7,7 @@ JSON-friendly layer: the app never rewrites the engine, it only drives it
 through its own public functions.
 """
 
+import contextlib
 import json
 import os
 import sys
@@ -14,15 +15,15 @@ import threading
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-DATA = ROOT / 'data'
-DATA.mkdir(parents=True, exist_ok=True)
-
 sys.path.insert(0, str(ROOT / 'vendor'))
 
 import people  # noqa: E402
 
+DATA = people.DATA
+DATA.mkdir(parents=True, exist_ok=True)
+
 from fuck_data_brokers import (  # noqa: E402
-    clock, kinds, mailsettings, person, records, replies, roster, storage, tracker,
+    clock, coverage, kinds, laws, mailsettings, person, records, replies, roster, storage, tracker,
 )
 
 LOCK = threading.RLock()
@@ -38,6 +39,34 @@ def _enter():
     os.environ['FDB_HOME'] = str(home)
 
 
+# The engine's letter for "Another US state" cites "the privacy law of my state of
+# residence". Several states, Ohio among them, have no such law, so that would be
+# untrue. This wording holds in every state: it rests on the broker's own privacy
+# policy and names no state law. The vendored files stay as they are.
+laws.LAW_NAME['us_other'] = 'Personal information deletion and opt-out request'
+laws.LAW_TEXT['us_other'] = (
+    'Under your own privacy policy and any privacy law that applies to me, I request that you delete the personal '
+    'information you hold about me, stop publishing it, and opt me out of its sale and of targeted advertising and '
+    'profiling. Please confirm the action taken or state the specific reason any part of this request is declined.')
+laws.REGULATOR['us_other'] = (
+    'your state attorney general',
+    'Your state attorney general takes consumer complaints. Where the state has no privacy law, describe how the '
+    'company broke its own published privacy policy. Search for your state attorney general\'s consumer complaint form.')
+
+
+@contextlib.contextmanager
+def _home(write=False):
+    """Hold the engine on one person's folder for a whole operation. FDB_HOME is
+    one variable for every thread, so it is set only while the lock is held."""
+    with LOCK:
+        _enter()
+        if write:
+            with storage.one_at_a_time():
+                yield
+        else:
+            yield
+
+
 class EngineError(Exception):
     """A refusal the engine gave in plain words (shown to the person as-is)."""
 
@@ -51,13 +80,13 @@ def _call(fn, *args, **kwargs):
 
 
 def load():
-    _enter()
-    return storage.load()
+    with _home():
+        return storage.load()
 
 
 def save(state):
-    _enter()
-    storage.save(state)
+    with _home():
+        storage.save(state)
 
 
 def _offline_brokers(state):
@@ -83,17 +112,41 @@ def _ensure_brokers(state):
 # --- profile ---------------------------------------------------------------
 
 def profile():
-    _enter()
-    with LOCK:
+    with _home():
         return storage.load().get('profile')
 
 
+def resolve_place(place, region, country='United States'):
+    """The engine's setup location. "auto" (or nothing) works it out from the state:
+    its own law where the engine knows one, otherwise "Another US state", which is
+    also what makes the engine include brokers that only cover US states."""
+    if place and place != 'auto':
+        return place
+    if coverage.country_names().get(coverage.plain(country or 'United States')) != 'US':
+        raise EngineError('Choose where this person lives: the state is only used for the United States.')
+    own = coverage.STATES.get(coverage.state_code(region or ''))
+    return own if own in laws.US_PLACES else 'us_other'
+
+
+def refresh_drafts():
+    """Write letters that have not gone out again, so they carry the current details and wording."""
+    with _home(write=True):
+        state = storage.load()
+        if not state.get('profile'):
+            return 0
+        done = tracker.redraft(state)
+        if done:
+            storage.save(state)
+        return len(done)
+
+
 def set_profile(name, email, city, region, country, place, email2=''):
-    _enter()
-    with LOCK, storage.one_at_a_time():
+    place = resolve_place(place, region, country)
+    with _home(write=True):
         state = storage.load()
         _call(person.set_profile, state, name, email, city, region, country, place, email2 or '')
         _ensure_brokers(state)
+        tracker.redraft(state)      # letters not sent yet carry the new details and law
         storage.save(state)
         return state['profile']
 
@@ -101,14 +154,12 @@ def set_profile(name, email, city, region, country, place, email2=''):
 # --- consent ---------------------------------------------------------------
 
 def consent_given():
-    _enter()
-    with LOCK:
+    with _home():
         return bool(storage.load().get('letters_warning_accepted'))
 
 
 def give_consent():
-    _enter()
-    with LOCK, storage.one_at_a_time():
+    with _home(write=True):
         state = storage.load()
         tracker.accept_letters_warning(state)
         storage.save(state)
@@ -118,8 +169,7 @@ def give_consent():
 
 def catalogue():
     """Every broker in the person's list with the engine's own type and ways in."""
-    _enter()
-    with LOCK:
+    with _home():
         state = storage.load()
         out = []
         for key, broker in state.get('brokers', {}).items():
@@ -141,8 +191,7 @@ def catalogue():
 
 def requests():
     """Latest request per broker, with the engine's own state words."""
-    _enter()
-    with LOCK:
+    with _home():
         state = storage.load()
         words = tracker.request_states(state)
         out = {}
@@ -169,8 +218,7 @@ def requests():
 
 
 def draft_letters(limit=20, kind='', match=''):
-    _enter()
-    with LOCK, storage.one_at_a_time():
+    with _home(write=True):
         state = storage.load()
         _ensure_brokers(state)
         made = _call(tracker.prepare, state, int(limit), match or '', confirm=lambda: True, kind=kind or '')
@@ -180,8 +228,7 @@ def draft_letters(limit=20, kind='', match=''):
 
 
 def draft_forms(limit=10, kind='', match=''):
-    _enter()
-    with LOCK, storage.one_at_a_time():
+    with _home(write=True):
         state = storage.load()
         _ensure_brokers(state)
         made = tracker.prepare_forms(state, int(limit), match or '', False, kind or '')
@@ -192,8 +239,7 @@ def draft_forms(limit=10, kind='', match=''):
 
 
 def mark_sent(refs):
-    _enter()
-    with LOCK, storage.one_at_a_time():
+    with _home(write=True):
         state = storage.load()
         refs = list(refs or [])
         done = _call(tracker.record_sent, state, refs)
@@ -203,8 +249,7 @@ def mark_sent(refs):
 
 def followups():
     """Queued follow-up mail (reminders, notices) that is not a first letter."""
-    _enter()
-    with LOCK:
+    with _home():
         state = storage.load()
         out = []
         for item in records.unsent(state):
@@ -218,8 +263,7 @@ def followups():
 
 def chase():
     """Draft reminders for brokers that went quiet, and list where to complain."""
-    _enter()
-    with LOCK, storage.one_at_a_time():
+    with _home(write=True):
         state = storage.load()
         out = _call(tracker.chase, state)
         storage.save(state)
@@ -230,8 +274,7 @@ def chase():
 def read_reply(ref, text):
     """Hand a broker's reply to the engine: it reads it, updates the request and
     drafts any answer it owes. Returns what it read plus the answer, if any."""
-    _enter()
-    with LOCK, storage.one_at_a_time():
+    with _home(write=True):
         state = storage.load()
         out = _call(replies.read_reply, state, ref, text)
         storage.save(state)
@@ -240,8 +283,7 @@ def read_reply(ref, text):
 
 def set_outcome(ref, outcome):
     """Record what the broker said, by hand: done, no_record or refused."""
-    _enter()
-    with LOCK, storage.one_at_a_time():
+    with _home(write=True):
         state = storage.load()
         request = state['requests'].get(ref)
         if not request:
@@ -263,8 +305,7 @@ def set_outcome(ref, outcome):
 
 def add_broker(name, email, website=''):
     """Add one broker no list carries: saved in the state as key me-xxxx."""
-    _enter()
-    with LOCK, storage.one_at_a_time():
+    with _home(write=True):
         state = storage.load()
         _ensure_brokers(state)
         key = _call(roster.add_broker, state, name, email, website)
@@ -273,8 +314,7 @@ def add_broker(name, email, website=''):
 
 
 def skip_broker(text, undo=False):
-    _enter()
-    with LOCK, storage.one_at_a_time():
+    with _home(write=True):
         state = storage.load()
         done = _call(roster.skip_brokers, state, text, undo)
         storage.save(state)
@@ -282,11 +322,11 @@ def skip_broker(text, undo=False):
 
 
 def mail_configured():
-    _enter()
-    try:
-        return bool(mailsettings.load())
-    except Exception:
-        return False
+    with _home():
+        try:
+            return bool(mailsettings.load())
+        except Exception:
+            return False
 
 
 def now():

@@ -12,6 +12,7 @@ import html
 import json
 import mimetypes
 import re
+import secrets
 import threading
 import time
 import urllib.parse
@@ -33,16 +34,19 @@ store.init()
 
 def _shots_dir():
     slug = people.active()
-    return people.person_shots(slug) if slug else (ROOT / 'data' / 'shots')
+    return people.person_shots(slug) if slug else (people.DATA / 'shots')
 
 STATUS_META = {
     'new': {'label': 'Not started', 'tone': 'muted'},
     'exposed': {'label': 'Exposed', 'tone': 'danger'},
+    'review': {'label': 'Needs review', 'tone': 'warn'},
     'clear': {'label': 'Clear', 'tone': 'good'},
     'draft': {'label': 'Draft ready', 'tone': 'warn'},
     'form_ready': {'label': 'Form ready', 'tone': 'warn'},
     'in_progress': {'label': 'Removal in progress', 'tone': 'info'},
-    'removed': {'label': 'Removed', 'tone': 'good'},
+    'claimed': {'label': 'Broker says removed', 'tone': 'info'},
+    'verified': {'label': 'Verified gone', 'tone': 'good'},
+    'still_listed': {'label': 'Still listed', 'tone': 'danger'},
     'no_record': {'label': 'No record held', 'tone': 'good'},
     'reappeared': {'label': 'Reappeared', 'tone': 'danger'},
     'refused': {'label': 'Refused', 'tone': 'danger'},
@@ -58,17 +62,24 @@ VERDICTS = ('found', 'clear', 'reappeared')
 
 
 def derive_status(req, extra):
-    verdict = (extra or {}).get('verdict')
+    extra = extra or {}
+    verdict = extra.get('verdict')
     if verdict == 'reappeared':
         return 'reappeared'
     if req:
         state = req['state']
+        # what a person saw after the request went out outranks what the broker said
+        looked = extra.get('verdict_by') == 'person' and (extra.get('verdict_at') or 0) >= (req['sent_at'] or 0) > 0
+        if looked and verdict == 'found' and state in ('done', 'no_record'):
+            return 'still_listed'
+        if looked and verdict == 'clear' and state == 'done':
+            return 'verified'
         if state == 'draft':
             return 'form_ready' if req['form'] else 'draft'
         if state in IN_PROGRESS_STATES:
             return 'in_progress'
         if state == 'done':
-            return 'removed'
+            return 'claimed'
         if state == 'no_record':
             return 'no_record'
         if state in ('refused', 'bounced', 'id_wall'):
@@ -77,6 +88,8 @@ def derive_status(req, extra):
         return 'exposed'
     if verdict == 'clear':
         return 'clear'
+    if extra.get('suggestion'):
+        return 'review'
     return 'new'
 
 
@@ -100,7 +113,7 @@ def collect():
             **broker,
             'status': status,
             'status_label': STATUS_META[status]['label'],
-            'is_exposed': (extra.get('verdict') == 'found' and status not in ('removed', 'no_record'))
+            'is_exposed': (extra.get('verdict') == 'found' and status not in ('claimed', 'no_record'))
                           or status == 'reappeared',
             'ref': req['ref'] if req else None,
             'words': req['words'] if req else '',
@@ -113,6 +126,10 @@ def collect():
             'form': bool(req and req['form']),
             'verdict': extra.get('verdict'),
             'verdict_at': extra.get('verdict_at'),
+            'verdict_by': extra.get('verdict_by'),
+            'suggestion': extra.get('suggestion'),
+            'suggestion_at': extra.get('suggestion_at'),
+            'suggestion_why': extra.get('suggestion_why'),
             'note': extra.get('note') or '',
             'photo': snaps[key][0]['path'].rsplit('/', 1)[-1] if snaps.get(key) else None,
             'search_url': search_urls.build_search_url(profile or {}, broker),
@@ -126,33 +143,37 @@ def overview():
     last_scan = store.last_scan()
     kpis = {
         'sites': len(rows),
-        'removed': counts['removed'],
+        'claimed': counts['claimed'],
+        'verified': counts['verified'],
+        'review': counts['review'],
         'no_record': counts['no_record'],
         'in_progress': counts['in_progress'],
         'drafts': counts['draft'] + counts['form_ready'],
         'exposed': sum(1 for r in rows if r.get('is_exposed')),
         'reappeared': counts['reappeared'],
         'overdue': sum(1 for r in rows if r['overdue']),
-        'scanned': sum(1 for r in rows if r['verdict']),
+        'scanned': sum(1 for r in rows if r['verdict'] or r['suggestion']),
         'people_search': sum(1 for r in rows if r['type'] == 'people-search'),
         'with_email': sum(1 for r in rows if r['email']),
     }
     total_active = kpis['in_progress'] + kpis['drafts']
-    handled = kpis['removed'] + kpis['no_record'] + kpis['in_progress'] + kpis['drafts']
+    handled = kpis['claimed'] + kpis['verified'] + kpis['no_record'] + kpis['in_progress'] + kpis['drafts']
     kpis['coverage'] = round(100 * handled / max(1, kpis['sites']), 1) if kpis['sites'] else 0
     types = Counter(r['type'] for r in rows)
-    removed_by_type = Counter(r['type'] for r in rows if r['status'] in ('removed', 'no_record'))
+    removed_by_type = Counter(r['type'] for r in rows if r['status'] in ('verified', 'claimed', 'no_record'))
     return {
         'profile': profile,
         'consent': engine.consent_given(),
         'mail_configured': engine.mail_configured(),
         'kpis': kpis,
         'pipeline': [
-            {'key': 'removed', 'label': 'Removed', 'count': counts['removed']},
+            {'key': 'verified', 'label': 'Verified gone', 'count': counts['verified']},
+            {'key': 'claimed', 'label': 'Broker says removed', 'count': counts['claimed']},
             {'key': 'no_record', 'label': 'No record', 'count': counts['no_record']},
             {'key': 'in_progress', 'label': 'In progress', 'count': counts['in_progress']},
             {'key': 'drafts', 'label': 'Drafts & forms', 'count': kpis['drafts']},
             {'key': 'exposed', 'label': 'Exposed', 'count': kpis['exposed']},
+            {'key': 'review', 'label': 'Needs review', 'count': kpis['review']},
             {'key': 'new', 'label': 'Not started', 'count': counts['new'] + counts['clear'] + counts['skipped']},
         ],
         'types': [{'type': t, 'label': t, 'total': n, 'resolved': removed_by_type.get(t, 0)}
@@ -175,8 +196,8 @@ def filtered_rows(params):
         rows = [r for r in rows if r['type'] == typ]
     if status:
         rows = [r for r in rows if r['status'] == status]
-    order = {'exposed': 0, 'reappeared': 1, 'draft': 2, 'form_ready': 3, 'in_progress': 4, 'removed': 5,
-             'no_record': 6, 'refused': 7, 'bounced': 8, 'id_wall': 9, 'clear': 10, 'new': 11, 'skipped': 12}
+    order = {'exposed': 0, 'still_listed': 0, 'reappeared': 1, 'review': 1, 'draft': 2, 'form_ready': 3,
+             'in_progress': 4, 'claimed': 5, 'verified': 5, 'no_record': 6, 'refused': 7, 'bounced': 8, 'id_wall': 9, 'clear': 10, 'new': 11, 'skipped': 12}
     rows.sort(key=lambda r: (order.get(r['status'], 99), r['name'].lower()))
     page = max(1, int(params.get('page', ['1'])[0] or 1))
     size = min(100, max(1, int(params.get('size', ['50'])[0] or 50)))
@@ -195,17 +216,22 @@ SCAN_LOCK = threading.Lock()
 
 def _scan_targets(limit):
     profile, rows = collect()
-    targets = [r for r in rows if r['search_url'] and r['status'] in ('new', 'exposed', 'clear')]
+    targets = [r for r in rows if r['search_url'] and r['status'] in ('new', 'exposed', 'clear', 'review')]
     # fresh checks first: anything a report already flagged as exposed (Optery
     # exposure list, or a previous scan) is re-checked before untouched sites
     targets.sort(key=lambda r: 0 if r['status'] == 'exposed' else 1)
     return targets[:limit]
 
 
-def _scan_worker(targets, profile):
+def _scan_worker(slug, targets, profile):
+    """Everything here belongs to the person who was active when the scan started."""
+    with people.acting_as(slug):
+        _scan(targets, profile)
+
+
+def _scan(targets, profile):
     name = (profile or {}).get('name', '')
     family = name.split()[-1].lower() if name else ''
-    city = ((profile or {}).get('city') or '').lower()
     try:
         for row in targets:
             with SCAN_LOCK:
@@ -218,23 +244,24 @@ def _scan_worker(targets, profile):
             text = (page.get('text') or '').lower()
             blocked = page.get('blocked') or (not page.get('ok'))
             if blocked:
-                verdict, why = 'unresolved', 'blocked or unreadable'
+                seen, why = 'blocked', 'page blocked or unreadable'
                 with SCAN_LOCK:
                     SCAN['blocked'] += 1
             else:
                 hit = bool(family) and family in text
-                verdict, why = ('found', 'name found on the page') if hit else ('clear', 'name not found on the page')
+                # Only a hint. A namesake or "no results for Ann Miller" contains the name,
+                # and a dead page does not, so a person looks and decides.
+                seen, why = ('name_seen', 'name seen on the page') if hit else ('name_not_seen', 'name not seen on the page')
                 if hit:
                     with SCAN_LOCK:
                         SCAN['found'] += 1
             if cap.get('ok'):
                 store.add_snapshot(row['key'], 'before', str(path), url=url, ref=row['ref'], note=why)
-            if verdict in VERDICTS:
-                store.set_verdict(row['key'], verdict, note='auto scan: ' + why)
-            store.add_event('scan', f"{row['name']}: {why}", broker=row['key'], ref=row['ref'])
+            store.set_suggestion(row['key'], seen, why)
+            store.add_event('scan', f"{row['name']}: {why}, needs your review", broker=row['key'], ref=row['ref'])
             with SCAN_LOCK:
                 SCAN['done'] += 1
-                SCAN['log'].append({'broker': row['key'], 'name': row['name'], 'verdict': verdict, 'why': why})
+                SCAN['log'].append({'broker': row['key'], 'name': row['name'], 'seen': seen, 'why': why})
         store.add_scan(SCAN['done'], SCAN['found'], SCAN['blocked'], 'auto scan run')
     finally:
         with SCAN_LOCK:
@@ -246,13 +273,15 @@ def scan_start(limit=10):
     with SCAN_LOCK:
         if SCAN['running']:
             return {'started': False, 'message': 'A scan is already running'}
+        slug = people.active()
         profile = engine.profile()
         targets = _scan_targets(limit)
         if not targets:
             return {'started': False, 'message': 'Nothing to scan. Set your profile first, or all checkable sites are already settled.'}
         SCAN.update({'running': True, 'done': 0, 'total': len(targets), 'current': targets[0]['name'],
-                     'found': 0, 'blocked': 0, 'log': [], 'started': time.time()})
-    threading.Thread(target=_scan_worker, args=(targets, profile), daemon=True).start()
+                     'found': 0, 'blocked': 0, 'log': [], 'started': time.time(),
+                     'person': (profile or {}).get('name', '')})
+    threading.Thread(target=_scan_worker, args=(slug, targets, profile), daemon=True).start()
     return {'started': True, 'total': len(targets)}
 
 
@@ -283,7 +312,7 @@ def report_html():
     when = time.strftime('%Y-%m-%d %H:%M')
     def cell(text):
         return f'<td>{html.escape(str(text))}</td>'
-    tracked = [r for r in rows if r['status'] in ('removed', 'no_record', 'in_progress', 'draft', 'form_ready',
+    tracked = [r for r in rows if r['status'] in ('claimed', 'verified', 'still_listed', 'no_record', 'in_progress', 'draft', 'form_ready',
                                                   'refused', 'bounced', 'id_wall', 'exposed', 'reappeared')]
     tracked.sort(key=lambda r: r['name'].lower())
     lines = []
@@ -317,8 +346,8 @@ def report_html():
     table{width:100%;border-collapse:collapse;font-size:13px} th{text-align:left;border-bottom:2px solid #e2e8f0;padding:8px}
     td{border-bottom:1px solid #f1f5f9;padding:8px;vertical-align:top}
     .pill{padding:2px 8px;border-radius:999px;font-size:11px;white-space:nowrap;background:#e2e8f0}
-    .pill.removed,.pill.no_record{background:#dcfce7;color:#166534}.pill.exposed,.pill.reappeared{background:#fee2e2;color:#991b1b}
-    .pill.in_progress{background:#dbeafe;color:#1e40af}.pill.draft,.pill.form_ready{background:#fef3c7;color:#92400e}
+    .pill.verified,.pill.no_record{background:#dcfce7;color:#166534}.pill.exposed,.pill.reappeared,.pill.still_listed{background:#fee2e2;color:#991b1b}
+    .pill.in_progress,.pill.claimed{background:#dbeafe;color:#1e40af}.pill.draft,.pill.form_ready{background:#fef3c7;color:#92400e}
     @media print{body{margin:12mm}}
     .pair{margin-bottom:22px;page-break-inside:avoid} .pair h3{font-size:15px;margin:0 0 8px}
     .imgs{display:flex;gap:12px} figure{margin:0;flex:1}
@@ -331,20 +360,38 @@ def report_html():
 <div class="sub">{name} &middot; generated {when} &middot; engine: f*ck_data_brokers (local)</div>
 <div class="kpis">
 <div class="kpi"><b>{len(rows)}</b><span>Sites tracked</span></div>
-<div class="kpi"><b>{count['removed']}</b><span>Removed</span></div>
+<div class="kpi"><b>{count['verified']}</b><span>Verified gone</span></div>
+<div class="kpi"><b>{count['claimed']}</b><span>Broker says removed</span></div>
 <div class="kpi"><b>{count['no_record']}</b><span>No record</span></div>
 <div class="kpi"><b>{count['in_progress'] + count['draft'] + count['form_ready']}</b><span>In progress</span></div>
-<div class="kpi"><b>{count['exposed'] + count['reappeared']}</b><span>Exposed</span></div>
+<div class="kpi"><b>{count['exposed'] + count['reappeared'] + count['still_listed']}</b><span>Exposed</span></div>
+<div class="kpi"><b>{count['review']}</b><span>Needs review</span></div>
 <div class="kpi"><b>{count['new']}</b><span>Not started</span></div>
 </div>
 <table><thead><tr><th>Broker</th><th>Type</th><th>Status</th><th>Last state</th><th>Sent</th><th>Ref</th></tr></thead>
 <tbody>{''.join(lines) or '<tr><td colspan="6">No removals recorded yet.</td></tr>'}</tbody></table>
 {proof_html}
-<p class="sub" style="margin-top:24px">Generated locally by OptOutHQ. A sent letter is not a deletion: "Removed" means the broker said so or you verified it.</p>
+<p class="sub" style="margin-top:24px">Generated locally by OptOutHQ. A sent letter is not a deletion, and "Broker says removed" is their claim. "Verified gone" means you looked afterwards and it was not there.</p>
 </body></html>'''
 
 
 # --- HTTP -------------------------------------------------------------------
+
+# Any website open in the same browser can send requests to this address. These
+# three checks keep them out: the host name must be local (or one you allowed),
+# a change must come from the app's own page, and it must carry the token that
+# only that page was given. The token is new at every start.
+TOKEN = secrets.token_urlsafe(32)
+LOCAL_HOSTS = {'127.0.0.1', 'localhost', '::1'}
+ALLOWED_HOSTS = set(LOCAL_HOSTS)
+
+
+def host_name(value):
+    try:
+        return urllib.parse.urlsplit('//' + (value or '')).hostname or ''
+    except ValueError:
+        return ''
+
 
 class Handler(BaseHTTPRequestHandler):
     server_version = 'OptOutHQ/1.0'
@@ -365,6 +412,7 @@ class Handler(BaseHTTPRequestHandler):
         body = text.encode('utf-8')
         self.send_response(code)
         self.send_header('Content-Type', 'text/html; charset=utf-8')
+        self.send_header('Cache-Control', 'no-store')
         self.send_header('Content-Length', str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -390,12 +438,50 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             return {}
 
+    def _refusal(self, change=False):
+        """Why this request is not answered, or None."""
+        host = self.headers.get('Host') or ''
+        if host_name(host) not in ALLOWED_HOSTS:
+            return 'This address is not allowed. Open the app at http://127.0.0.1, or start it with --allow-host.'
+        if not change:
+            return None
+        origin = self.headers.get('Origin')
+        if origin and urllib.parse.urlsplit(origin).netloc != host:
+            return 'Changes are only accepted from the app\'s own page.'
+        if (self.headers.get('Content-Type') or '').split(';')[0].strip().lower() != 'application/json':
+            return 'Changes must be sent as JSON.'
+        if not secrets.compare_digest((self.headers.get('X-OptOut-Token') or '').encode(), TOKEN.encode()):
+            return 'The app was restarted. Reload this page and try again.'
+        return None
+
+    def end_headers(self):
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        self.send_header('X-Frame-Options', 'DENY')
+        self.send_header('Cross-Origin-Resource-Policy', 'same-origin')
+        self.send_header('Referrer-Policy', 'no-referrer')
+        super().end_headers()
+
     def do_GET(self):
+        refusal = self._refusal()
+        if refusal:
+            return self._json({'error': refusal}, 403)
+        with people.acting_as(people.active()):
+            return self._get()
+
+    def do_POST(self):
+        refusal = self._refusal(change=True)
+        if refusal:
+            return self._json({'error': refusal}, 403)
+        with people.acting_as(people.active()):
+            return self._post()
+
+    def _get(self):
         parsed = urllib.parse.urlparse(self.path)
         path, params = parsed.path, urllib.parse.parse_qs(parsed.query)
         try:
             if path in ('/', '/index.html'):
-                return self._file(STATIC / 'index.html')
+                page = (STATIC / 'index.html').read_text(encoding='utf-8')
+                return self._html(page.replace('__OPTOUT_TOKEN__', TOKEN))
             if path.startswith('/static/'):
                 name = path[len('/static/'):]
                 if '..' in name or '/' in name:
@@ -458,17 +544,17 @@ class Handler(BaseHTTPRequestHandler):
             traceback.print_exc()
             return self._json({'error': f'{type(problem).__name__}: {problem}'}, 500)
 
-    def do_POST(self):
+    def _post(self):
         parsed = urllib.parse.urlparse(self.path)
         path, body = parsed.path, self._body()
         try:
             if path == '/api/person':
+                country = body.get('country') or 'United States'
+                place = engine.resolve_place(body.get('place'), body.get('region'), country)
                 slug = people.add(body.get('name', ''), body.get('email', ''), body.get('city', ''),
-                                  body.get('region', ''), body.get('country', 'United States'),
-                                  body.get('place', 'us_other'), body.get('email2', ''))
+                                  body.get('region', ''), country, place, body.get('email2', ''))
                 profile = engine.set_profile(body.get('name', ''), body.get('email', ''), body.get('city', ''),
-                                             body.get('region', ''), body.get('country', 'United States'),
-                                             body.get('place', 'us_other'), body.get('email2', ''))
+                                             body.get('region', ''), country, place, body.get('email2', ''))
                 store.add_event('profile', f"Profile created for {profile.get('name')}")
                 return self._json({'slug': slug, 'profile': profile})
             if path == '/api/person/switch':
@@ -478,8 +564,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/profile':
                 profile = engine.set_profile(
                     body.get('name', ''), body.get('email', ''), body.get('city', ''),
-                    body.get('region', ''), body.get('country', 'United States'),
-                    body.get('place', 'texas'), body.get('email2', ''))
+                    body.get('region', ''), body.get('country') or 'United States',
+                    body.get('place'), body.get('email2', ''))
                 store.add_event('profile', f"Profile saved for {profile.get('name')}")
                 applied = 0
                 try:
@@ -572,6 +658,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({'ok': True, 'state': state_word})
             if path == '/api/optery/apply':
                 import optery_history
+                if not optery_history.SOURCE.exists():
+                    return self._json({'error': 'No Optery reports have been imported on this computer.'}, 404)
                 _, rows = collect()
                 applied = optery_history.apply(rows)
                 store.add_event('optery', f'Imported Optery report history: {applied} broker(s) marked')
@@ -603,7 +691,13 @@ def main():
     parser = argparse.ArgumentParser(description='OptOutHQ local dashboard')
     parser.add_argument('--host', default='127.0.0.1')
     parser.add_argument('--port', type=int, default=8787)
+    parser.add_argument('--allow-host', action='append', default=[], metavar='NAME',
+                        help='also answer to this host name, for example a private Tailscale name (repeatable)')
     args = parser.parse_args()
+    ALLOWED_HOSTS.update(name.lower() for name in args.allow_host)
+    for person in people.list_people():
+        with people.acting_as(person['slug']):
+            engine.refresh_drafts()     # letters written before a wording fix are corrected before they go
     server = Server((args.host, args.port), Handler)
     print(f'OptOutHQ running at http://{args.host}:{args.port}  (Ctrl+C to stop)')
     try:
