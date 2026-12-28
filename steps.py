@@ -170,7 +170,7 @@ def waiting(row):
     return row['status'] == 'in_progress' and not row['step']['group']
 
 
-def upcoming(rows, scanned=True, scanning=False):
+def upcoming(rows, scanned=True, scanning=False, city=True):
     """What comes next without anybody pushing: replies by date, then new work to start."""
     replies = sorted((r for r in rows if waiting(r)), key=lambda r: (not r['due_at'], r['due_at'], r['name'].lower()))
     ready = sum(1 for r in rows if r['step']['group'] == 'ready')
@@ -183,6 +183,9 @@ def upcoming(rows, scanned=True, scanning=False):
         if not counts[key]:
             continue
         act, button = buttons[key]
+        if key == 'scan' and not city:
+            act, button = 'add-city', 'Add your city'
+            why = 'The scan needs your city. Without it, most search pages find nothing, which can look like good news.'
         if key == 'batch' and ready:
             # written letters go first, so the pile never grows faster than it is sent
             act, button = '', ''

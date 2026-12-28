@@ -19,6 +19,8 @@ const STATE = {
   opened: new Set(),    // what you opened since the page loaded, so the next button can be "I sent it"
 };
 
+const place = p => [p.city, p.region].filter(Boolean).join(', ');
+
 function esc(value) {
   return String(value == null ? '' : value)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -86,7 +88,7 @@ async function openProfile(mode) {
         <label class="field full">Full legal name<input id="p-name" value="${esc(profile.name || '')}" placeholder="Jane Doe"></label>
         <label class="field">Email (brokers reply here)<input id="p-email" type="email" value="${esc(profile.email || '')}" placeholder="you@example.com"></label>
         <label class="field">Other emails brokers may hold (optional)<input id="p-email2" value="${esc(profile.email2 || '')}" placeholder="old@example.com"></label>
-        <label class="field">City<input id="p-city" value="${esc(profile.city || '')}" placeholder="Cleveland"></label>
+        <label class="field">City (the scan needs it)<input id="p-city" value="${esc(profile.city || '')}" placeholder="Cleveland"></label>
         <label class="field">State / region<input id="p-region" value="${esc(profile.region || '')}" placeholder="Ohio"></label>
         <label class="field full">Country or territory<input id="p-country" value="${esc(profile.country || 'United States')}"></label>
         <label class="field full">Where you live (decides which privacy law the letters cite)
@@ -103,6 +105,11 @@ async function openProfile(mode) {
   $('#modal').classList.remove('hidden');
 }
 
+async function askForCity() {
+  await openProfile();
+  $('#p-city').focus();
+}
+
 function closeModal() { $('#modal').classList.add('hidden'); $('#modal').innerHTML = ''; }
 
 async function saveProfile() {
@@ -116,14 +123,15 @@ async function saveProfile() {
   const data = await api(isNew ? '/api/person' : '/api/profile', body);
   closeModal();
   STATE.newPerson = false;
+  await reload();                    // first, so that the message counts the new list
+  const sites = `Broker list ready: ${STATE.overview.kpis.sites} sites.`;
   if (isNew) {
-    toast(`Added ${data.profile.name}. Broker list ready.`);
+    toast(`Added ${data.profile.name}. ${sites}`);
   } else {
     toast(data.optery_applied
       ? `Profile saved. ${data.optery_applied} broker verdict(s) imported from your Optery reports.`
-      : 'Profile saved. Broker list ready: ' + (STATE.overview ? STATE.overview.kpis.sites : '') + ' sites.');
+      : `Profile saved. ${sites}`);
   }
-  await reload();
   return data;
 }
 
@@ -140,7 +148,7 @@ function renderWho(o) {
     who = `<button class="btn small" data-act="open-profile">Set up profile</button>`;
   } else {
     const initials = p.name.split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase();
-    who = `<span class="avatar">${esc(initials)}</span><span>${esc(p.name)}<br><small>${esc(p.city || '')}${p.region ? ', ' + esc(p.region) : ''}</small></span>
+    who = `<span class="avatar">${esc(initials)}</span><span>${esc(p.name)}<br><small>${esc(place(p))}</small></span>
     <button class="btn small" data-act="open-profile">Edit</button>`;
   }
   $('#who').innerHTML = `<button class="btn small" data-act="new-person">+ Person</button>${switcher}${who}`;
@@ -313,7 +321,7 @@ function viewDashboard() {
   <div class="page-head spread">
     <div>
       <h1>Dashboard</h1>
-      <p>${esc(o.profile.name)} &middot; ${esc(o.profile.city || '')}${o.profile.region ? ', ' + esc(o.profile.region) : ''}</p>
+      <p>${esc([o.profile.name, place(o.profile)].filter(Boolean).join(' \u00b7 '))}</p>
     </div>
     <form class="row find" role="search"><input id="find" type="search" aria-label="Find a broker" placeholder="Find a broker"><button class="btn">Find</button></form>
   </div>
@@ -901,6 +909,7 @@ async function act(name, node, ev) {
   const label = node.textContent;
   try {
     if (name === 'open-profile') return openProfile();
+    if (name === 'add-city') return askForCity();
     if (name === 'new-person') return openProfile('new');
     if (name === 'person-switch') {
       await api('/api/person/switch', { slug: node.value });
@@ -1063,6 +1072,7 @@ async function act(name, node, ev) {
     }
     if (name === 'run-scan') {
       const res = await api('/api/scan/run', { limit: 10 });
+      if (res.needs === 'city') await askForCity();
       if (!res.started) return toast(res.message, true);
       toast(`Scan started on ${res.total} sites.`);
       STATE.scan = await api('/api/scan');

@@ -188,7 +188,7 @@ def overview():
         'kpis': kpis,
         'attention': steps.attention(rows),
         'done': store.events(5, FINISHED),
-        'upcoming': steps.upcoming(rows, bool(kpis['scanned']), SCAN['running']),
+        'upcoming': steps.upcoming(rows, bool(kpis['scanned']), SCAN['running'], bool(((profile or {}).get('city') or '').strip())),
         'pipeline': [
             {'key': 'verified', 'label': 'Verified gone', 'count': counts['verified']},
             {'key': 'claimed', 'label': 'Broker says removed', 'count': counts['claimed']},
@@ -316,6 +316,8 @@ def scan_start(limit=10):
             return {'started': False, 'message': 'A scan is already running'}
         slug = people.active()
         profile = engine.profile()
+        if profile and not (profile.get('city') or '').strip():
+            return {'started': False, 'needs': 'city', 'message': 'Add your city first. Without it, most search pages find nothing, which can look like good news.'}
         targets = _scan_targets(limit)
         if not targets:
             return {'started': False, 'message': 'Nothing to scan. Set your profile first, or all checkable sites are already settled.'}
