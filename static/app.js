@@ -10,6 +10,8 @@ const STATE = {
   history: { page: 1 },
   siteNotes: {},        // notes on the first 15 sites that are typed but not saved
   folds: new Set(),     // what is unfolded there
+  lookSite: null,       // the site you chose to answer again
+  report: { text: '', read: null, untick: new Set(), pick: {}, sure: false },      // an Optery report you are looking through
   scan: null,
   optery: null,
   people: [],
@@ -125,18 +127,23 @@ async function saveProfile() {
   if (isNew) await saveSiteNotes();
   const data = await api(isNew ? '/api/person' : '/api/profile', body);
   closeModal();
-  if (isNew) STATE.siteNotes = {};
+  if (isNew) { STATE.siteNotes = {}; startOver(); }
   STATE.newPerson = false;
   await reload();                    // first, so that the message counts the new list
   const sites = `Broker list ready: ${STATE.overview.kpis.sites} sites.`;
   if (isNew) {
     toast(`Added ${data.profile.name}. ${sites}`);
   } else {
-    toast(data.optery_applied
-      ? `Profile saved. ${data.optery_applied} broker verdict(s) imported from your Optery reports.`
-      : `Profile saved. ${sites}`);
+    toast(`Profile saved. ${sites}`);
   }
   return data;
+}
+
+/* What was on screen belongs to the person before. */
+function startOver() {
+  STATE.lookSite = null;
+  STATE.report = { text: '', read: null, untick: new Set(), pick: {}, sure: false };
+  STATE.opened.clear();
 }
 
 /* ---------- nav ---------- */
@@ -247,10 +254,18 @@ function doneHtml(o) {
   </div>`;
 }
 
+/* Before any request: which sites have a listing at all? It leaves the dashboard when every site has an answer. */
+function lookupCardHtml(o) {
+  const w = o.upcoming.work.find(x => x.key === 'lookup');
+  return w ? `<div class="card lookup-card"><div><b>${esc(w.title)}</b><p class="muted">${esc(w.why)}</p></div>
+    <button class="btn ${o.attention.length ? '' : 'primary'}" data-act="${esc(w.act)}">${esc(w.button)}</button></div>` : '';
+}
+
 /* 3. What is next? */
 function upcomingHtml(o) {
-  const u = o.upcoming;
-  const quiet = !o.attention.length;                       // then the first new task is the main button
+  const looking = o.upcoming.work.some(w => w.key === 'lookup');
+  const u = { ...o.upcoming, work: o.upcoming.work.filter(w => w.key !== 'lookup') };
+  const quiet = !o.attention.length && !looking;           // then the first new task is the main button
   return `<div class="grid two" style="align-items:start">
     <div class="card">
       <h3>Replies you are waiting for</h3>
@@ -302,6 +317,76 @@ function pagesHtml(act, page, total, size) {
   return `<nav class="pages" aria-label="Pages">${pages > 30
     ? `<label class="field">Page<select data-pages="${act}">${all.map(n => `<option ${n === page ? 'selected' : ''}>${n}</option>`).join('')}</select></label>`
     : all.map(n => `<button class="btn small" data-act="${act}" data-page="${n}" ${n === page ? 'aria-current="page"' : ''}>${n}</button>`).join('')}</nav>`;
+}
+
+/* Look yourself up. One site at a time: open it, come back, say what you saw, and the next one is there. */
+async function viewLookup() {
+  const d = await api('/api/lookup');
+  const site = d.sites.find(s => s.site === STATE.lookSite) || d.sites.find(s => s.state === 'todo');
+  const answers = { listed: ['exposed', 'Listed'], clear: ['clear', 'Not listed'], unsure: ['review', "Couldn't tell"] };
+  const mark = s => s.answer ? pill(...answers[s.answer]) : '';
+  const again = s => `<li><div><b>${esc(s.name)}</b> ${mark(s)}<p class="muted">${esc([s.state === 'settled' ? s.why : '', s.at ? 'You looked on ' + fmtDate(s.at) : ''].filter(Boolean).join(' '))}</p></div>
+    <button class="btn" data-act="look-site" data-site="${esc(s.site)}" aria-label="${s.answer ? 'Change the answer for' : 'Look at'} ${esc(s.name)}">${s.answer ? 'Change' : 'Look anyway'}</button></li>`;
+  const card = s => {
+    const opened = STATE.opened.has('look:' + s.site);
+    const choice = (answer, text) => `<button class="choice" data-act="look-answer" data-site="${esc(s.site)}" data-answer="${answer}" aria-pressed="${s.answer === answer}" ${opened ? '' : 'disabled'}>${text}</button>`;
+    return `<section class="card site next-site" id="look-card" aria-labelledby="look-name">
+      <div class="site-head"><h2 id="look-name">${esc(s.name)}</h2>${mark(s)}</div>
+      <p class="muted">Run by ${esc(s.company)}</p>
+      ${s.hint ? `<p>${esc(s.hint)}</p>` : ''}
+      <a class="btn open-site ${opened ? '' : 'primary'}" target="_blank" rel="noopener noreferrer" href="${esc(s.url)}" data-opened="${esc('look:' + s.site)}">Search for yourself on ${esc(s.name)}</a>
+      <p class="muted small">If the site asks whether you are human, answer it there. If the page is broken, choose "Couldn't tell".</p>
+      <div class="choices three" role="group" aria-label="Are you listed on ${esc(s.name)}?">
+        ${choice('listed', "I'm listed")}${choice('clear', 'Not listed')}${choice('unsure', "Couldn't tell")}</div>
+      <div class="row">${opened ? '' : `<button class="btn ghost" data-act="look-seen" data-site="${esc(s.site)}">I already looked</button>`}
+        ${STATE.lookSite ? '<button class="btn ghost" data-act="look-site" data-site="">Back to the next site</button>' : ''}</div>
+    </section>`;
+  };
+  const unsure = d.sites.filter(s => s.state === 'unsure');
+  const done = d.sites.filter(s => ['listed', 'clear', 'settled'].includes(s.state));
+  const fold = (id, title, body) => `<details class="fold" data-fold="look:${id}" ${STATE.folds.has('look:' + id) ? 'open' : ''}><summary>${title}</summary>${body}</details>`;
+  const removal = d.listed ? `<button class="btn ${site ? '' : 'primary'}" data-act="show-list" data-status="" data-group="listed">See your removal list (${d.listed})</button>` : '';
+  return `<div class="page-head"><h1>Look yourself up</h1><p>Find out where you are listed before you ask anyone to remove you. Nothing is sent from here.</p></div>
+  ${d.city ? '' : `<div class="banner"><div><b>Add your city first</b><p>Without it, most search pages find nothing, which can look like good news.</p><button class="btn" data-act="add-city">Add your city</button></div></div>`}
+  <div class="card site-progress"><div class="spread"><b>${d.total - d.left} of ${d.total} sites answered</b><span class="muted small">${brokers(d.listed)} on your removal list</span></div>
+    <div class="progress" role="progressbar" aria-label="Sites answered" aria-valuemin="0" aria-valuemax="${d.total}" aria-valuenow="${d.total - d.left}"><div style="width:${100 * (d.total - d.left) / Math.max(1, d.total)}%"></div></div></div>
+  ${site ? card(site) : `<div class="card"><b>Every site has an answer</b><p class="muted">${d.listed ? 'Next, ask the companies that list you to remove you.' : 'You have no listings waiting for a request.'} Sites add people again, so look again from time to time.</p></div>`}
+  ${removal ? `<div class="row look-next">${removal}</div>` : ''}
+  <div class="card look-more">
+    ${fold('report', 'Add results from an Optery report', reportHtml())}
+    ${unsure.length ? fold('unsure', `Couldn't tell (${unsure.length})`, `<ul class="steps">${unsure.map(again).join('')}</ul>`) : ''}
+    ${done.length ? fold('done', `Answered (${done.length})`, `<ul class="steps">${done.map(again).join('')}</ul>`) : ''}
+  </div>`;
+}
+
+/* An Optery report: choose the file, see which companies it names, then add the ones you ticked. */
+function reportHtml() {
+  const { text, read, pick, sure } = STATE.report;
+  const p = STATE.overview.profile;
+  if (!read) {
+    return `<p>Results will be added for <b>${esc(p.name)}</b>, the person selected now.</p>
+      <p class="muted">Choose the Exposure Report you downloaded from Optery. It is read on this computer and not kept.</p>
+      <label class="field">Exposure Report (PDF)<input type="file" id="report-file" accept="application/pdf,.pdf"></label>
+      <details class="fold" data-fold="look:paste" ${STATE.folds.has('look:paste') ? 'open' : ''}><summary>Paste the text instead</summary>
+        <label class="field">Text of the report<textarea id="report-text" rows="5">${esc(text)}</textarea></label></details>
+      <button class="btn" data-act="report-read">Read the report</button>`;
+  }
+  const add = read.found.filter(f => f.can_add);
+  const rest = read.found.filter(f => !f.can_add);
+  const count = add.filter(f => !STATE.report.untick.has(f.key)).length + Object.keys(pick).length;
+  const any = add.length || read.ambiguous.some(a => a.could_be.some(o => o.can_add));
+  return `<p>${read.date ? `Report of ${esc(fmtDate(new Date(read.date + 'T12:00').getTime() / 1000))}. ` : ''}${add.length ? `It names ${add.length === 1 ? 'one company' : add.length + ' companies'} you can add to your removal list.` : 'It names no company that can be added.'} Nothing is saved yet.</p>
+    ${add.length ? `<ul class="ticks">${add.map(f => `<li><label><input type="checkbox" class="report-box" value="${esc(f.key)}" ${STATE.report.untick.has(f.key) ? '' : 'checked'}><span><b>${esc(f.sites.join(', '))}</b><span class="muted">${esc(f.name)}</span></span></label></li>`).join('')}</ul>` : ''}
+    ${read.ambiguous.length ? `<h3>Which company is it?</h3><p class="muted">These names fit more than one company. The picture in the report shows which one it is. If you are not sure, leave it out.</p>
+      <ul class="ticks">${read.ambiguous.map((a, n) => `<li><label class="field" for="pick-${n}">${esc(a.line)}<select id="pick-${n}" class="report-pick" data-line="${esc(a.line)}"><option value="">Leave it out</option>${a.could_be.map(o =>
+        `<option value="${esc(o.key)}" ${pick[a.line] === o.key ? 'selected' : ''} ${o.can_add ? '' : 'disabled'}>${esc(o.name)}${o.can_add ? '' : ` (${esc(o.status_label.toLowerCase())})`}</option>`).join('')}</select></label></li>`).join('')}</ul>` : ''}
+    ${rest.length ? `<p class="muted">Already handled: ${rest.map(f => `${esc(f.sites.join(', '))} (${esc(f.status_label.toLowerCase())})`).join(', ')}.</p>` : ''}
+    ${read.others.length ? `<p class="muted">Named, but not on your broker list, so deal with these on their own sites: ${read.others.map(esc).join(', ')}.</p>` : ''}
+    ${read.unknown.length ? `<details class="fold" data-fold="look:unknown" ${STATE.folds.has('look:unknown') ? 'open' : ''}><summary>Lines the app did not recognise (${read.unknown.length})</summary><p class="muted">Some may be sites. Deal with those yourself: ${read.unknown.map(esc).join(', ')}.</p></details>` : ''}
+    ${any ? `<div class="${read.names_you ? 'whose' : 'warn whose danger'}">${read.names_you ? '' : `<p><b>This report does not name ${esc(p.name)}.</b> It may belong to somebody else. If it does, switch to that person first.</p>`}
+      <label><input type="checkbox" id="report-sure" ${sure ? 'checked' : ''}><span>${read.names_you ? `This report is about <b>${esc(p.name)}</b>.` : `I checked: this report is about <b>${esc(p.name)}</b>, even though it does not name them.`}</span></label></div>` : ''}
+    <div class="row">${any ? `<button class="btn primary" id="report-add" data-act="report-add" ${count && sure ? '' : 'disabled'}>Add ${count} for ${esc(p.name)}</button>` : ''}
+      <button class="btn ghost" data-act="report-clear">Choose another report</button></div>`;
 }
 
 /* The first 15 sites. The person opens each page, in their own browser.
@@ -415,6 +500,7 @@ function viewDashboard() {
   </div>
 
   ${answersHtml(o)}
+  ${lookupCardHtml(o)}
   <div id="scan-now">${scanHtml()}</div>
 
   <section aria-labelledby="attention"><h2 class="part" id="attention" tabindex="-1">What needs my attention?</h2>${attentionHtml(o)}</section>
@@ -463,7 +549,7 @@ function viewDashboard() {
     </div>
     <p class="muted" style="font-size:12px;margin:0 0 8px">Removal report ${esc(op.removal_report.date)}: ${op.removal_report.brokers_removed_or_not_found} removed or not found, ${op.removal_report.screenshot_pairs} screenshot pairs.
       Exposure report ${esc(op.exposure_report.date)} (${esc(op.exposure_report.plan)}): ${op.matched_exposed} of ${op.exposure_report.items.length} exposed profiles matched a broker in this list.</p>
-    <div class="row" style="gap:6px">${op.exposed_items.map(i => `<span class="pill ${i.broker ? 'exposed' : ''}" title="${esc(i.tier)}${i.broker ? '' : ' (not in this list)'}">${esc(i.name)}</span>`).join('')}</div>
+    <div class="row" style="gap:6px">${op.exposed_items.map(i => `<span class="pill ${i.broker ? 'exposed' : ''}" title="${esc(i.tier)}${i.broker ? '' : i.could_be && i.could_be.length ? ` (fits several companies, so it was not matched: ${esc(i.could_be.join(', '))})` : ' (not in this list)'}">${esc(i.name)}</span>`).join('')}</div>
   </div>` : ''}
   </details>`;
 }
@@ -980,12 +1066,13 @@ async function render() {
   else if (STATE.view === 'removals') view.innerHTML = await viewRemovals();
   else if (STATE.view === 'brokers') view.innerHTML = await viewBrokers();
   else if (STATE.view === 'first') view.innerHTML = await viewFirst();
+  else if (STATE.view === 'lookup') view.innerHTML = await viewLookup();
   else if (STATE.view === 'history') view.innerHTML = await viewHistory();
 }
 
 function route() {
   const hash = (location.hash || '#/dashboard').replace('#/', '');
-  STATE.view = ['dashboard', 'exposure', 'removals', 'brokers', 'history', 'first'].indexOf(hash) >= 0 ? hash : 'dashboard';
+  STATE.view = ['dashboard', 'exposure', 'removals', 'brokers', 'history', 'first', 'lookup'].indexOf(hash) >= 0 ? hash : 'dashboard';
   STATE.filters.page = 1;
   STATE.dir.page = 1;
   STATE.history.page = 1;
@@ -994,6 +1081,19 @@ function route() {
 }
 
 /* ---------- actions ---------- */
+
+/* The button says how many will be added and for whom. It waits for your word that the report is theirs. */
+function showCount() {
+  const count = $$('.report-box:checked').length + Object.keys(STATE.report.pick).length;
+  $('#report-add').disabled = !count || !STATE.report.sure;
+  $('#report-add').textContent = `Add ${count} for ${STATE.overview.profile.name}`;
+}
+
+function showLookCard() {
+  const next = $('#look-card .open-site') || $('.look-next .btn');
+  scrollTo(0, 0);
+  if (next) next.focus({ preventScroll: true });
+}
 
 async function act(name, node, ev) {
   const label = node.textContent;
@@ -1005,6 +1105,7 @@ async function act(name, node, ev) {
       await saveSiteNotes();             // they belong to the person before
       await api('/api/person/switch', { slug: node.value });
       STATE.siteNotes = {};
+      startOver();
       toast('Switched person.');
       return reload();
     }
@@ -1018,6 +1119,58 @@ async function act(name, node, ev) {
       return part.focus({ preventScroll: true });
     }
     if (name === 'first-sites') { location.hash = '#/first'; return; }
+    if (name === 'look-up') { location.hash = '#/lookup'; return; }
+    if (name === 'look-site') {
+      STATE.lookSite = node.dataset.site || null;
+      await render();
+      return showLookCard();
+    }
+    if (name === 'look-seen') {
+      STATE.opened.add('look:' + node.dataset.site);
+      await render();
+      return $('#look-card .choice').focus();
+    }
+    if (name === 'look-answer') {
+      const { site, answer } = node.dataset;
+      $$('#look-card .choice').forEach(b => { b.disabled = true; });          // a second tap must not answer the next site
+      try {
+        await api('/api/lookup', { site, answer, person: STATE.active });
+      } catch (problem) {
+        $$('#look-card .choice').forEach(b => { b.disabled = false; });
+        throw problem;
+      }
+      STATE.lookSite = null;
+      STATE.opened.delete('look:' + site);
+      toast({ listed: 'Added to your removal list.', clear: 'Saved: not listed.', unsure: 'Kept for later.' }[answer]);
+      await reload();
+      return showLookCard();
+    }
+    if (name === 'report-read') {
+      const file = $('#report-file').files[0];
+      const text = $('#report-text').value;
+      if (!file && !text.trim()) return toast('Choose the report first.', true);
+      if (file && file.size > 60e6) return toast('That file is too large.', true);
+      node.disabled = true;
+      node.textContent = 'Reading\u2026';
+      const packed = file ? await new Promise((ok, no) => {
+        const reader = new FileReader();
+        reader.onload = () => ok(reader.result.split(',')[1] || '');
+        reader.onerror = () => no(new Error('The file could not be opened.'));
+        reader.readAsDataURL(file);
+      }) : '';
+      STATE.report.read = await api('/api/optery/read', { file: packed, text: file ? '' : text, person: STATE.active });
+      return render();
+    }
+    if (name === 'report-clear') { STATE.report = { text: '', read: null, untick: new Set(), pick: {}, sure: false }; return render(); }
+    if (name === 'report-add') {
+      const res = await api('/api/optery/add', { report: STATE.report.read.report, keys: $$('.report-box:checked').map(b => b.value), choices: STATE.report.pick,
+        confirmed: STATE.report.sure, name_missing_ok: !STATE.report.read.names_you && STATE.report.sure, person: STATE.active });
+      STATE.report = { text: '', read: null, untick: new Set(), pick: {}, sure: false };
+      STATE.folds.delete('look:report');
+      toast(`Added ${brokers(res.added)} to your removal list.`);
+      await reload();
+      return showLookCard();
+    }
     if (name === 'site-result') {
       const { site, result, again } = node.dataset;
       if (again && !confirm(`You already recorded a request to ${node.dataset.name} on ${again}.\n\nDid you check for a reply, and then really submit another one? A second request gives them your details again. Choose OK only if you did both.`)) return;
@@ -1177,7 +1330,8 @@ async function act(name, node, ev) {
       return reload();
     }
     if (name === 'apply-optery') {
-      const res = await api('/api/optery/apply', {});
+      if (!confirm(`Are these reports about ${STATE.overview.profile.name}?\n\nThey are added to this person's list.`)) return;
+      const res = await api('/api/optery/apply', { person: STATE.active, confirmed: true });
       toast(`Imported ${res.applied} broker verdict(s) from Optery reports.`);
       return reload();
     }
@@ -1211,6 +1365,16 @@ async function act(name, node, ev) {
 document.addEventListener('change', (ev) => {
   if (ev.target.id === 'who-switch') act('person-switch', ev.target);
   if (ev.target.dataset.pages) { ev.target.dataset.page = ev.target.value; act(ev.target.dataset.pages, ev.target); }
+  if (ev.target.classList.contains('report-box')) {
+    STATE.report.untick[ev.target.checked ? 'delete' : 'add'](ev.target.value);
+    showCount();
+  }
+  if (ev.target.classList.contains('report-pick')) {
+    if (ev.target.value) STATE.report.pick[ev.target.dataset.line] = ev.target.value;
+    else delete STATE.report.pick[ev.target.dataset.line];
+    showCount();
+  }
+  if (ev.target.id === 'report-sure') { STATE.report.sure = ev.target.checked; showCount(); }
   if (ev.target.classList.contains('sent-box')) {
     const ticked = $$('.sent-box:checked').length;
     const button = $('#mark-chosen');
@@ -1220,6 +1384,7 @@ document.addEventListener('change', (ev) => {
 });
 
 document.addEventListener('input', (ev) => {
+  if (ev.target.id === 'report-text') STATE.report.text = ev.target.value;
   const site = ev.target.dataset.note;
   if (!site) return;
   STATE.siteNotes[site] = ev.target.value;
@@ -1264,6 +1429,12 @@ document.addEventListener('click', (ev) => {
       const record = $('.fold[data-fold$=":record"]', opened.closest('.site'));
       if (record) record.open = true;             // the next thing to do when you come back
     }
+    if (STATE.view === 'lookup' && !key) {         // the answers are what you need when you come back
+      opened.classList.remove('primary');
+      $$('#look-card .choice').forEach(b => { b.disabled = false; });
+      const seen = $('[data-act="look-seen"]');
+      if (seen) seen.remove();
+    }
     setTimeout(() => { if (key && STATE.drawerKey === key && !($('#reply-text') || {}).value) openBroker(key); }, 300);
     return;
   }
@@ -1289,7 +1460,7 @@ document.addEventListener('keydown', (ev) => {
 window.addEventListener('hashchange', route);
 window.addEventListener('DOMContentLoaded', async () => {
   const hash = (location.hash || '#/dashboard').replace('#/', '');
-  if (['dashboard', 'exposure', 'removals', 'brokers', 'history', 'first'].indexOf(hash) >= 0) STATE.view = hash;
+  if (['dashboard', 'exposure', 'removals', 'brokers', 'history', 'first', 'lookup'].indexOf(hash) >= 0) STATE.view = hash;
   await reload();
   if (!STATE.overview.profile) openProfile();
 });

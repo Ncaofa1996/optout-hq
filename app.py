@@ -8,6 +8,7 @@ data-removal console). Standard library only.
 """
 
 import argparse
+import base64
 import html
 import json
 import mimetypes
@@ -22,6 +23,7 @@ from pathlib import Path
 
 import engine
 import first_batch
+import lookup
 import people
 import search_urls
 import shots
@@ -182,6 +184,7 @@ def overview():
     # a draft has not asked anyone for anything, so it is not progress
     kpis['coverage'] = round(100 * kpis['requested'] / max(1, kpis['sites']), 1) if kpis['sites'] else 0
     first = first_batch.checklist(profile, rows, store.site_checks())
+    looked = lookup.checklist(profile, rows, store.lookups())
     types = Counter(r['type'] for r in rows)
     removed_by_type = Counter(r['type'] for r in rows if r['status'] in ('verified', 'claimed', 'no_record'))
     return {
@@ -192,7 +195,7 @@ def overview():
         'attention': steps.attention(rows),
         'done': store.events(5, FINISHED),
         'upcoming': steps.upcoming(rows, bool(kpis['scanned']), SCAN['running'], bool(((profile or {}).get('city') or '').strip()),
-                                   (first['checked'], first['total'], first['late'])) if profile else steps.upcoming([]),
+                                   (first['checked'], first['total'], first['late']), (looked['left'], looked['total'])) if profile else steps.upcoming([]),
         'pipeline': [
             {'key': 'verified', 'label': 'Verified gone', 'count': counts['verified']},
             {'key': 'claimed', 'label': 'Broker says removed', 'count': counts['claimed']},
@@ -432,6 +435,7 @@ def report_html():
 TOKEN = secrets.token_urlsafe(32)
 LOCAL_HOSTS = {'127.0.0.1', 'localhost', '::1'}
 ALLOWED_HOSTS = set(LOCAL_HOSTS)
+MAX_BODY = 85_000_000      # an Optery report with its pictures, packed as text
 
 
 def host_name(value):
@@ -520,6 +524,9 @@ class Handler(BaseHTTPRequestHandler):
         refusal = self._refusal(change=True)
         if refusal:
             return self._json({'error': refusal}, 403)
+        if int(self.headers.get('Content-Length') or 0) > MAX_BODY:
+            self.close_connection = True
+            return self._json({'error': 'That file is too large.'}, 413)
         with people.acting_as(people.active()):
             return self._post()
 
@@ -554,6 +561,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/first':
                 profile, rows = collect()
                 return self._json(first_batch.checklist(profile, rows, store.site_checks()))
+            if path == '/api/lookup':
+                profile, rows = collect()
+                return self._json(lookup.checklist(profile, rows, store.lookups()))
             if path == '/api/history':
                 page = max(1, int(params.get('page', ['1'])[0] or 1))
                 return self._json({'total': store.event_count(), 'page': page, 'size': 100, 'events': store.events(100, (), (page - 1) * 100)})
@@ -599,6 +609,81 @@ class Handler(BaseHTTPRequestHandler):
             traceback.print_exc()
             return self._json({'error': f'{type(problem).__name__}: {problem}'}, 500)
 
+    def _lookup(self, body):
+        """One answer about one site. The company's own result follows from all of its sites."""
+        site, said = body.get('site'), body.get('answer')
+        if body.get('person') != people.active():
+            return self._json({'error': 'Another person is selected now. Reload the page.'}, 409)
+        _, rows = collect()
+        by_site = lookup.owners(rows)
+        if site not in by_site:
+            return self._json({'error': 'unknown site'}, 404)
+        if said not in lookup.ANSWERS:
+            return self._json({'error': 'The answer must be listed, clear or unsure.'}, 400)
+        row, answers = by_site[site], store.lookups()
+        family = [s for s, r in by_site.items() if r['key'] == row['key']]
+        before = lookup.verdict(family, answers)
+        store.set_lookup(site, said)
+        after = lookup.verdict(family, {**answers, site: {'answer': said}})
+        if after:
+            store.set_verdict(row['key'], after)
+        elif before and row['verdict'] == before and row['verdict_by'] == 'person':
+            store.set_verdict(row['key'], None)              # you took back the answer it rested on
+        name = lookup.NAMES.get(site, site)
+        store.add_event('note' if said == 'unsure' else 'verdict',
+                        {'listed': f'You looked at {name} and found your listing', 'clear': f'You looked at {name} and did not find you',
+                         'unsure': f'You looked at {name} and could not tell'}[said], broker=row['key'], ref=row['ref'])
+        return self._json({'ok': True, 'verdict': after})
+
+    def _optery(self, step, body):
+        """'read' shows what a report names and saves nothing. 'add' saves the brokers the person ticked,
+        only from a report read for this person, and only after they confirmed whose report it is."""
+        import optery_report
+        if body.get('person') != people.active():
+            return self._json({'error': 'Another person is selected now. Reload the page.'}, 409)
+        profile, rows = collect()
+        if not profile:
+            return self._json({'error': 'Set up your profile first.'}, 400)
+        if step == 'read':
+            text, data = body.get('text') or '', b''
+            if not isinstance(text, str) or len(text) > optery_report.TEXT_LIMIT:
+                return self._json({'error': 'That text is too long.'}, 400)
+            try:
+                data = base64.b64decode(body.get('file') or '', validate=True)
+            except (TypeError, ValueError):
+                return self._json({'error': 'The file did not arrive in one piece. Try again.'}, 400)
+            if len(data) > optery_report.FILE_LIMIT:
+                return self._json({'error': 'That file is too large.'}, 400)
+            if not data and not text.strip():
+                return self._json({'error': 'Choose the report, or paste its text.'}, 400)
+            try:
+                found = optery_report.read(data, text, profile, rows)
+                return self._json({**found, 'report': optery_report.remember(people.active(), found)})
+            except optery_report.NotAReport as problem:
+                return self._json({'error': str(problem)}, 400)
+        kept = optery_report.recall(body.get('report'), people.active())
+        if not kept:
+            return self._json({'error': 'Read the report again first. Nothing was added.'}, 409)
+        if body.get('confirmed') is not True:
+            return self._json({'error': f"Confirm that this report is about {profile['name']}. Nothing was added."}, 400)
+        if not kept['names_you'] and body.get('name_missing_ok') is not True:
+            return self._json({'error': f"This report does not name {profile['name']}. Confirm that it is still theirs. Nothing was added."}, 400)
+        keys, choices = body.get('keys') or [], body.get('choices') or {}
+        if not isinstance(keys, list) or not isinstance(choices, dict) or not keys and not choices \
+                or any(not isinstance(k, str) or k not in kept['keys'] for k in keys) \
+                or any(not isinstance(k, str) or k not in kept['could_be'].get(line, ()) for line, k in choices.items()):
+            return self._json({'error': 'Choose companies that this report names.'}, 400)
+        by_key, added = {r['key']: r for r in rows}, 0
+        report = 'an Optery report' + (f" of {kept['date']}" if kept['date'] else '')
+        store.add_event('optery', f"You confirmed that {report} is about {profile['name']}"
+                        + ('' if kept['names_you'] else ', although the report does not name them'))
+        for key in dict.fromkeys([*keys, *choices.values()]):
+            if by_key[key]['status'] in optery_report.OPEN and store.set_verdict(key, 'found', by='optery'):
+                store.add_event('optery', f"A{report[1:]} found you at {by_key[key]['name']}", broker=key)
+                added += 1
+        optery_report.forget(body['report'])
+        return self._json({'added': added})
+
     def _post(self):
         parsed = urllib.parse.urlparse(self.path)
         path, body = parsed.path, self._body()
@@ -619,16 +704,7 @@ class Handler(BaseHTTPRequestHandler):
                     body.get('region', ''), body.get('country') or 'United States',
                     body.get('place'), body.get('email2', ''))
                 store.add_event('profile', f"Profile saved for {profile.get('name')}")
-                applied = 0
-                try:
-                    import optery_history
-                    _, rows = collect()
-                    applied = optery_history.apply(rows)
-                    if applied:
-                        store.add_event('optery', f'Optery report history imported automatically: {applied} broker(s) marked')
-                except Exception:
-                    applied = 0
-                return self._json({'profile': profile, 'optery_applied': applied})
+                return self._json({'profile': profile})
             if path == '/api/consent':
                 engine.give_consent()
                 store.add_event('consent', 'Accepted the sharing notice')
@@ -702,6 +778,10 @@ class Handler(BaseHTTPRequestHandler):
                 # not knowing is no finished step
                 store.add_event('site' if result not in ('', 'unclear') else 'note', said[result])
                 return self._json({'ok': True})
+            if path == '/api/lookup':
+                return self._lookup(body)
+            if path in ('/api/optery/read', '/api/optery/add'):
+                return self._optery(path.rsplit('/', 1)[1], body)
             if path == '/api/verdict':
                 key, verdict = body.get('key'), body.get('verdict')
                 if verdict not in VERDICTS:
@@ -767,7 +847,14 @@ class Handler(BaseHTTPRequestHandler):
                 import optery_history
                 if not optery_history.SOURCE.exists():
                     return self._json({'error': 'No Optery reports have been imported on this computer.'}, 404)
-                _, rows = collect()
+                profile, rows = collect()
+                if not profile:
+                    return self._json({'error': 'Set up your profile first.'}, 400)
+                if body.get('person') != people.active():
+                    return self._json({'error': 'Another person is selected now. Reload the page.'}, 409)
+                if body.get('confirmed') is not True:
+                    return self._json({'error': f"Confirm that these reports are about {profile['name']}. Nothing was imported."}, 400)
+                store.add_event('optery', f"You confirmed that the saved Optery reports are about {profile['name']}")
                 applied = optery_history.apply(rows)
                 store.add_event('optery', f'Imported Optery report history: {applied} broker(s) marked')
                 return self._json({'applied': applied})

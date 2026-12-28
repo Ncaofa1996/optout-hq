@@ -299,10 +299,29 @@ h1, h2, h3, b, p, dd, .step-title { overflow-wrap: anywhere; }
 .site-progress { padding: 14px 18px; margin-bottom: 14px; }
 .site-progress .progress { margin: 8px 0; }
 
+/* look yourself up */
+.lookup-card { margin-top: 18px; display: flex; justify-content: space-between; align-items: center; gap: 12px 20px; margin-bottom: 18px; border-color: var(--accent); }
+.lookup-card p { margin: 4px 0 0; }
+.choices.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.choice:disabled { color: var(--muted); background: #f6f8fc; cursor: not-allowed; }
+.look-next { margin: 14px 0; }
+.look-more { margin-top: 14px; padding: 6px 20px; }
+.look-more > .fold:first-child { border-top: 0; margin-top: 0; }
+.ticks { list-style: none; margin: 10px 0; padding: 0; }
+.ticks label { display: flex; gap: 12px; align-items: flex-start; padding: 10px 0; border-bottom: 1px solid var(--line); cursor: pointer; }
+.ticks input { width: 20px; height: 20px; flex: none; margin: 1px 0 0; }
+.ticks span span { display: block; font-size: 13px; }
+.ticks label.field { flex-direction: column; align-items: stretch; gap: 6px; font-size: 14px; color: var(--ink); cursor: auto; }
+.whose { margin: 14px 0; }
+.whose label { display: flex; gap: 12px; align-items: flex-start; cursor: pointer; }
+.whose input { width: 20px; height: 20px; flex: none; margin: 1px 0 0; }
+.whose.danger { border: 2px solid var(--warn); }
+#look-card, .site-progress { scroll-margin-top: 80px; }
+
 #nav a { white-space: nowrap; }
 .brand, .who .btn { flex: none; white-space: nowrap; }
 #who-switch { min-width: 0; max-width: 170px; flex: 0 1 auto; }
-@media (max-width: 1180px) and (min-width: 701px) {      /* six pages and a name: the menu gets its own line */
+@media (max-width: 1340px) and (min-width: 701px) {      /* seven pages and a name: the menu gets its own line */
   .topbar { height: auto; flex-wrap: wrap; row-gap: 0; padding-top: 10px; padding-bottom: 6px; }
   .who { margin-left: auto; }
   #nav { order: 3; flex: 1 0 100%; margin-left: -12px; }
@@ -328,7 +347,8 @@ h1, h2, h3, b, p, dd, .step-title { overflow-wrap: anywhere; }
   .site { padding: 16px; }
   .open-site { width: 100%; min-height: 48px; justify-content: center; }
   .fold > summary { padding: 14px 0; }
-  .choices { grid-template-columns: minmax(0, 1fr); }
+  .choices, .choices.three { grid-template-columns: minmax(0, 1fr); }
+  .lookup-card { flex-direction: column; align-items: stretch; }
   .site-progress { position: sticky; top: 0; z-index: 10; padding: 10px 14px; }
   .site-progress .progress { margin: 6px 0; }
   a.btn { display: inline-flex; align-items: center; }

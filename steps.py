@@ -20,6 +20,7 @@ GROUPS = [
     ('stuck', 'Unblock requests that hit a wall', 'These will not move without you: a refusal, a dead address, an ID demand or silence after a reminder.'),
 ]
 WORK = [
+    ('lookup', 'Look yourself up', ''),
     ('first', 'Check the first 15 sites', ''),
     ('scan', 'Look for yourself on a few sites', 'The scan opens up to 10 people-search pages with your name and city, and saves a picture of each.'),
     ('batch', 'Write the next letters', 'Up to 5 letters to people-search companies. You read and send each one yourself.'),
@@ -171,15 +172,17 @@ def waiting(row):
     return row['status'] == 'in_progress' and not row['step']['group']
 
 
-def upcoming(rows, scanned=True, scanning=False, city=True, first=(15, 15, 0)):
+def upcoming(rows, scanned=True, scanning=False, city=True, first=(15, 15, 0), lookup=(0, 0)):
     """What comes next without anybody pushing: replies by date, then new work to start."""
     replies = sorted((r for r in rows if waiting(r)), key=lambda r: (not r['due_at'], r['due_at'], r['name'].lower()))
     ready = sum(1 for r in rows if r['step']['group'] == 'ready')
     done, sites, late = first
-    counts = {'first': sites - done + late,
+    left, pages = lookup
+    counts = {'lookup': left, 'first': sites - done + late,
               'scan': 0 if scanned or scanning else sum(1 for r in rows if r['search_url'] and r['status'] == 'new'),
               'batch': sum(1 for r in rows if r['status'] == 'new' and r['type'] == 'people-search' and r['email'])}
-    buttons = {'first': ('first-sites', 'Continue' if done else 'Start'),
+    buttons = {'lookup': ('look-up', 'Continue' if left < pages else 'Start'),
+               'first': ('first-sites', 'Continue' if done else 'Start'),
                'scan': ('run-scan', 'Run exposure scan'),
                'batch': ('batch', f"Write {min(BATCH, counts['batch'])} letter" + ('' if counts['batch'] == 1 else 's'))}
     work = []
@@ -187,6 +190,8 @@ def upcoming(rows, scanned=True, scanning=False, city=True, first=(15, 15, 0)):
         if not counts[key]:
             continue
         act, button = buttons[key]
+        if key == 'lookup':
+            why = f'{pages - left} of {pages} people-search sites answered. Open each one, then say if you are listed. You only remove yourself where you need to.'
         if key == 'first':
             why = f'{done} of {sites} checked. Strangers are most likely to find you on these. You open each page yourself.'
             if late:

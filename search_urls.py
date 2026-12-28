@@ -80,3 +80,8 @@ def build_search_url(profile, broker):
     if not spec:
         return None
     return _fill(spec['template'], profile or {})
+
+
+def url_for(profile, domain):
+    """The search page of one site. A broker can run several."""
+    return _fill(SEARCH_URLS[domain]['template'], profile or {})

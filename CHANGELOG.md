@@ -6,6 +6,26 @@ are grouped by the date they reached `main`. What comes next is in the
 
 ## 28 December 2026
 
+### Look yourself up, and Optery reports
+
+- A new **Look yourself up** page comes before any request. It shows one people-search site at a
+  time: open it in your own browser, then choose "I'm listed", "Not listed" or "Couldn't tell".
+  Sites that turned the automatic scan away come first. Every answer can be changed.
+- "I'm listed" puts the company on the removal list. Nothing is sent. A company with several sites
+  is clear only when every one of its sites is.
+- **Add results from an Optery report** reads an Exposure Report (PDF or pasted text), shows which
+  companies it names, and adds the ones you leave ticked. The report is not kept. What you saw
+  yourself is never replaced.
+- Nothing is added until you confirm that the report is about the person selected now. The server
+  checks this too, and only accepts companies from a report it has just read for that person.
+- A name that fits several companies (RecordsFinder, for one) is shown with the choices and left
+  out until you pick. The older import from `data_sources/optery_reports/` used to take the first
+  one it found. It now leaves such names unmatched.
+- Fixed: saving a profile used to import the reports in `data_sources/optery_reports/` by itself,
+  whoever was selected. With two people, one person's results could land on the other's list. Now
+  it happens only when you press the button, and the app asks whose reports they are.
+- Each person's database gets a new table. The app saves a copy of the database first.
+
 ### First 15 sites
 
 - A new **First 15** page lists the sites where strangers are most likely to find you: where

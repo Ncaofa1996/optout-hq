@@ -12,6 +12,7 @@ because each item relies on the ones before it.
 | Correct results and a safe local app (fixes 1 to 20) | Done |
 | Redirects, sent letters and assistant limits | Done |
 | Dashboard that answers three questions, within three clicks | Done |
+| Look yourself up, and Optery report import | Done. The lookups themselves are yours to make |
 | First 15 sites: the checklist | Done. The checks themselves are yours to make |
 | Practice mode and pause | Next |
 | Everything under "Later" | Not started |

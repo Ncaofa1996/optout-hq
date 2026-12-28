@@ -202,7 +202,7 @@ class YourOwnChecks(Web):
         self.assertEqual((listed['checked'], site['due'], site['result']), (0, True, 'works'))
 
     def test_the_dashboard_leads_there_until_all_are_done(self):
-        work = lambda: app.overview()['upcoming']['work'][0]
+        work = lambda: next(w for w in app.overview()['upcoming']['work'] if w['key'] != 'lookup')
         self.assertEqual((work()['key'], work()['button']), ('first', 'Start'))
         for site in first_batch.SITES:
             store.set_site_check(site['id'], 'works')
