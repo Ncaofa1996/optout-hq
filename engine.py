@@ -232,7 +232,7 @@ def requests():
                 'via': request.get('via', ''),
                 'form': records.form_waiting(request),
                 'reminded': request.get('reminded') or 0,
-                'log': request.get('log', [])[-5:],
+                'log': request.get('log', []),
                 'answers': len(request.get('answers', []) or []),
             }
             previous = out.get(key)

@@ -1,7 +1,8 @@
 """What to do next. One place decides it, for the dashboard and the broker panel.
 
 `next_step` gives one broker one step, or says why there is nothing to do.
-`next_groups` puts the brokers that need the person into a short, ordered list.
+The dashboard answers three questions: `attention` is what needs the person now,
+`upcoming` is what comes next, and what was completed comes from the history.
 Nothing here reads files, changes anything or contacts anyone."""
 
 import time
@@ -15,6 +16,8 @@ GROUPS = [
     ('review', 'Look at what the scan noticed', 'A namesake or a dead page can look like an answer, so only you decide.'),
     ('check', 'Check removals the brokers claim', 'They say you are gone. It counts as verified when you have looked.'),
     ('stuck', 'Unblock requests that hit a wall', 'These will not move without you: a refusal, a dead address, an ID demand or silence after a reminder.'),
+]
+WORK = [
     ('scan', 'Look for yourself on a few sites', 'The scan opens up to 10 people-search pages with your name and city, and saves a picture of each.'),
     ('batch', 'Write the next letters', 'Up to 5 letters to people-search companies. You read and send each one yourself.'),
 ]
@@ -121,8 +124,8 @@ def next_step(row, consent=True, letter=None):
     return _start(None, row, consent, 'Not started. Asking gives them your name and email, so choose it on purpose.')
 
 
-def next_groups(rows, scanned=True, scanning=False):
-    """What needs the person, most pressing first: [{key, title, why, count, items, act, button}]."""
+def attention(rows):
+    """What needs the person now, most pressing first: [{key, title, why, count, items, act, button}]."""
     found = {}
     for row in rows:
         if row['step']['group']:
@@ -133,21 +136,42 @@ def next_groups(rows, scanned=True, scanning=False):
         found.get(key, []).sort(key=lambda r: r['due_at'] or 0)
     out = []
     for key, title, why in GROUPS:
-        group = {'key': key, 'title': title, 'why': why, 'items': [], 'act': '', 'button': ''}
-        if key == 'scan':
-            count = 0 if scanned or scanning else sum(1 for r in rows if r['search_url'] and r['status'] == 'new')
-            group.update(act='run-scan', button='Run exposure scan')
-        elif key == 'batch':
-            # written letters go first, so the pile never grows faster than it is sent
-            count = 0 if found.get('ready') else sum(1 for r in rows if r['status'] == 'new' and r['type'] == 'people-search' and r['email'])
-            group.update(act='batch', button=f'Write {min(BATCH, count)} letter' + ('' if count == 1 else 's'))
-        else:
-            brokers = found.get(key, [])
-            count = len(brokers)
-            if key == 'overdue':
-                group.update(act='chase', button=f'Write {count} reminder' + ('' if count == 1 else 's'))
-            group['items'] = [{'key': r['key'], 'name': r['name'], 'status': r['status'], 'status_label': r['status_label'],
-                               'say': 'To ' + r['email'] if r['status'] == 'draft' else r['step']['say'], 'button': r['step']['button']} for r in brokers[:SHOWN]]
-        if count:
-            out.append({**group, 'count': count})
+        brokers = found.get(key, [])
+        if not brokers:
+            continue
+        count = len(brokers)
+        all_at_once = key == 'overdue'
+        out.append({'key': key, 'title': title, 'why': why, 'count': count,
+                    'act': 'chase' if all_at_once else '',
+                    'button': f'Write {count} reminder' + ('' if count == 1 else 's') if all_at_once else '',
+                    'items': [{'key': r['key'], 'name': r['name'], 'status': r['status'], 'status_label': r['status_label'],
+                               'say': 'To ' + r['email'] if r['status'] == 'draft' else r['step']['say'],
+                               'button': r['step']['button']} for r in brokers[:SHOWN]]})
     return out
+
+
+def waiting(row):
+    """A request that is out and on time: the broker's turn, not the person's."""
+    return row['status'] == 'in_progress' and not row['step']['group']
+
+
+def upcoming(rows, scanned=True, scanning=False):
+    """What comes next without anybody pushing: replies by date, then new work to start."""
+    replies = sorted((r for r in rows if waiting(r)), key=lambda r: (not r['due_at'], r['due_at'], r['name'].lower()))
+    ready = sum(1 for r in rows if r['step']['group'] == 'ready')
+    counts = {'scan': 0 if scanned or scanning else sum(1 for r in rows if r['search_url'] and r['status'] == 'new'),
+              'batch': sum(1 for r in rows if r['status'] == 'new' and r['type'] == 'people-search' and r['email'])}
+    buttons = {'scan': ('run-scan', 'Run exposure scan'),
+               'batch': ('batch', f"Write {min(BATCH, counts['batch'])} letter" + ('' if counts['batch'] == 1 else 's'))}
+    work = []
+    for key, title, why in WORK:
+        if not counts[key]:
+            continue
+        act, button = buttons[key]
+        if key == 'batch' and ready:
+            # written letters go first, so the pile never grows faster than it is sent
+            act, button = '', ''
+            why = f"First send the {ready} that {'is' if ready == 1 else 'are'} ready. Then {counts[key]} more people-search companies can be written to."
+        work.append({'key': key, 'title': title, 'why': why, 'count': counts[key], 'act': act, 'button': button})
+    return {'count': len(replies), 'work': work,
+            'items': [{'key': r['key'], 'name': r['name'], 'due_at': r['due_at']} for r in replies[:SHOWN]]}

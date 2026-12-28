@@ -1,16 +1,16 @@
-# Design: a dashboard that says what to do next
+# Design: a dashboard that answers three questions
 
 *28 December 2026. Written for the people and agents who review this change.*
 
-**In one paragraph.** The dashboard used to answer "what are my numbers?". It now
-answers "what should I do now?". The server gives every broker one next step, or
-a plain reason why there is none. The dashboard groups those steps in a fixed
-order, and the broker panel shows the same step with one main button. The numbers
-are still there, lower on the page.
+**In one paragraph.** The dashboard answers three questions, in this order: *What
+needs my attention? What was completed? What is next?* No information is more than
+three clicks away. Both rules come from the owner. The server gives every broker one
+next step, or a plain reason why there is none, and the broker panel shows that same
+step with one main button.
 
 Contents: [problem](#the-problem) · [rules](#the-rules-this-design-follows) ·
-[the screens](#the-screens) · [every step](#every-status-and-its-step) ·
-[the order](#why-this-order) · [decisions](#decisions-and-what-was-rejected) ·
+[the screens](#the-screens) · [three clicks](#three-clicks-measured) ·
+[every step](#every-status-and-its-step) · [the order](#why-this-order) · [decisions](#decisions-and-what-was-rejected) ·
 [safety](#what-must-stay-true) · [tests](#how-it-was-checked) ·
 [limits](#known-limits) · [review guide](#how-to-review-this)
 
@@ -23,6 +23,7 @@ All of this was seen on `main` at `1ee834e`, with invented people.
 | Nothing said what to do first | The first screen held 7 number cards, 9 pipeline rows and an activity chart. Its one filled button was always "New removals", even with three letters written and unsent |
 | The broker panel offered everything at once | For a written letter it showed about a dozen actions of similar weight. "Mark sent" was there, but no way to send the letter |
 | Some waiting work was invisible | A request can become a form after a letter bounces or a reminder is due. The engine calls that state `form`. The app did not know it and showed "Not started" |
+| Some information was far away or out of reach | Lists had only Previous and Next, so the last broker took 22 clicks. The history showed 8 entries, the request log 5 lines, and three comparison lists stopped at 120, 150 and 300 entries |
 | Phones scrolled sideways | At 390 px the dashboard was 451 px wide, and most of the menu was out of sight |
 | Privacy page links were broken for some brokers | Records such as `privatereports.com;` were used as links without `https://`, so they pointed back into the app |
 | An error renamed the button | After a failed action, a button's text became its code name, such as `run-scan` |
@@ -31,17 +32,20 @@ All of this was seen on `main` at `1ee834e`, with invented people.
 
 ## The rules this design follows
 
-1. **One question per screen.** The dashboard's question is "what now?".
-2. **One filled button in view.** If two things look most important, neither is.
-3. **Say why.** Every step has a sentence with its reason, and "nothing to do" has
+1. **Three questions, always in the same place.** Each has its own heading, and a strip
+   at the top answers all three in one line each, before any scrolling. A broker is in
+   "attention" or in "next", never in both.
+2. **Three clicks at most.** Nothing is cut off without a page to turn to.
+3. **One filled button in view.** If two things look most important, neither is.
+4. **Say why.** Every step has a sentence with its reason, and "nothing to do" has
    one too.
-4. **One source of truth.** `steps.py` decides. The browser only draws it, so the
+5. **One source of truth.** `steps.py` decides. The browser only draws it, so the
    dashboard and the panel cannot disagree.
-5. **Never offer a button that cannot work.** The engine will not write a second
+6. **Never offer a button that cannot work.** The engine will not write a second
    first letter to a broker for 180 days. A listing that comes back therefore leads
    to the broker's own page, not to "Write the letter".
-6. **The app prepares, the person acts.** No step sends, submits or decides.
-7. **Keep separate results separate.** No single score. A mixed score would add
+7. **The app prepares, the person acts.** No step sends, submits or decides.
+8. **Keep separate results separate.** No single score. A mixed score would add
    sites nobody searched to sites somebody did.
 
 ## The screens
@@ -50,14 +54,18 @@ All of this was seen on `main` at `1ee834e`, with invented people.
 
 ![The dashboard after](images/dashboard-after.png)
 
-- Groups of steps, most pressing first. One is open at a time, and the first one
-  opens by itself. Each shows up to four brokers and "See all".
-- "Results so far" has five separate counts. Each opens the matching list.
-- "All numbers and history" folds away the pipeline, activity, categories and Optery
-  history. Nothing was removed except the "Sites tracked" card, whose number is now
-  in the sentence above the results, and the "Drafts & forms" card, which is now the
-  "ready" group.
-- With nothing to do, it says so and gives the date of the next reply that is due.
+| Question | What answers it | What stays out |
+| --- | --- | --- |
+| **What needs my attention?** | Groups of steps for you, most pressing first. One is open at a time. Each shows up to four brokers and "See all" | Anything where it is the broker's turn |
+| **What was completed?** | Requests sent and four kinds of result, each opening its list. Then the last five finished steps, by name | Written letters. They are prepared, not completed |
+| **What is next?** | Replies you wait for, by date. Then new work to start | Overdue replies. They move up to "attention" |
+
+"All numbers" folds away the pipeline, activity chart, categories and Optery history.
+"Find a broker" searches from the dashboard.
+
+A new history page lists every recorded event. Entries now name the broker ("You sent a
+request to ...") instead of a code or a count. Entries from before this change keep
+their old wording.
 
 ### Broker panel
 
@@ -76,6 +84,35 @@ confirmation.
 Buttons are at least 44 px high. Table rows become cards with the column name beside
 each value, on every page.
 
+## Three clicks, measured
+
+**What counts:** from the dashboard, for the selected person. Unfolding a section, opening
+a menu and choosing from it each count as a click. Typing and scrolling do not. Pages on
+other websites are outside the app.
+
+A script clicked through these paths in real Chrome, with 1,022 brokers and over 4,000
+history entries.
+
+| Information | Path | Clicks |
+| --- | --- | --- |
+| The answer to each question | On the dashboard | 0 |
+| Another group of steps | Unfold it | 1 |
+| A letter waiting to be sent | Read and send | 1 |
+| The list behind a result | Its card | 1 |
+| Your profile, all letters, proof pairs, all numbers | One link or button | 1 |
+| The broker behind a result, with its sent letter, log and pictures | Card, Open | 2 |
+| Each comparison list, in full | Broker Directory, unfold | 2 |
+| **The last broker on the last page** | Exposure Report, page number, Open | 3 |
+| **The oldest history entry** | Full history, page menu, page | 3 |
+
+The same script turned every page and found all 1,022 brokers.
+
+What had to change for this:
+
+- Page numbers replace Previous and Next. Above 30 pages they become a menu.
+- Nothing in the broker panel is folded. The sent letter was a fourth click before.
+- The limits on the history, request log and comparison lists are gone.
+
 ## Every status and its step
 
 "Group" is where it appears on the dashboard. A dash means it does not appear there.
@@ -86,7 +123,7 @@ each value, on every page.
 | In progress, past its deadline | overdue | Write overdue reminders | The engine writes one per overdue broker |
 | Draft ready | ready | Open in Gmail | It is written and only needs sending |
 | Form ready | ready | Open their form | You solve the CAPTCHA and submit |
-| Reappeared or still listed, after a request | listed | Open their privacy page | See rule 5 |
+| Reappeared or still listed, after a request | listed | Open their privacy page | See rule 6 |
 | Exposed, or reappeared without a request | listed | Write the letter, or the form sheet | You know the listing is there |
 | Exposed, reported by an assistant | listed | Open the search page | A person looks before anything is written |
 | Needs review | review | Open the search page | A scan hint is not a result |
@@ -102,13 +139,15 @@ Where a broker has no usable web address, the panel explains the situation and s
 no link. Before the sharing notice is accepted, "Write the letter" becomes "Read the
 sharing notice".
 
-Two more groups concern no single broker:
+Two kinds of new work concern no single broker. They appear under "What is next?":
 
 - **scan** appears only until something has been scanned or marked.
-- **batch** offers up to five new letters, only to people-search companies, and only
-  when no written letter or form is waiting.
+- **batch** offers up to five new letters, only to people-search companies. While written
+  letters or forms are waiting it has no button, and says to send those first.
 
 ## Why this order
+
+Inside "What needs my attention?":
 
 | Place | Group | Reason |
 | --- | --- | --- |
@@ -118,7 +157,6 @@ Two more groups concern no single broker:
 | 5 | review | It may turn into a listing |
 | 6 | check | Usually good news, so it can wait behind possible bad news |
 | 7 | stuck | It needs thought and may have no solution |
-| 8, 9 | scan, batch | New work comes after open work |
 
 "Stuck" was third in the first draft. That was wrong: a refusal can stay unsolved for
 months, and it would have held the top of the page all that time.
@@ -127,8 +165,12 @@ months, and it would have held the top of the page all that time.
 
 | Decision | Alternative | Why not |
 | --- | --- | --- |
+| Three sections on one page | Three tabs | Tabs hide two of the answers and add a click |
+| A strip with three short answers | Only the sections | On a phone the second and third answer would be far down the page |
+| "Attention" before "completed" | Results first, as a reward | Open work has a cost when it is missed. This is also the order the owner gave |
+| Page numbers | Endless scrolling | The end of an endless list cannot be reached in three clicks |
 | Rules in Python, in one file without side effects | Rules in `app.js` | The project has no JavaScript test setup, and two screens would need the same rules |
-| `overview()` returns the groups | A new `/api/next` | The page already loads the overview. A second request could disagree with it |
+| `overview()` returns all three answers | A new `/api/next` | The page already loads the overview. A second request could disagree with it |
 | A new `POST /api/start` for one exact broker | Reusing `/api/letters` with a name filter | That filter matches part of a name, so it could write to a different company |
 | Dashboard buttons open the panel | Sending straight from the dashboard | You should read a letter before you send it. It costs one click |
 | Native `<details>` for the groups | A scripted accordion | Keyboard and screen reader support come with it. `name` keeps one open |
@@ -170,8 +212,8 @@ Please check these first. A change that breaks one should not be merged.
 
 ## How it was checked
 
-**Automated:** 92 tests pass, 15 of them new, in `tests/test_next_actions.py`. They cover
-every status, the order, exact targeting, the notice, the hidden `form` state, the
+**Automated:** 99 tests pass, 22 of them new, in `tests/test_next_actions.py`. They cover
+every status, the order, that no broker is in two answers, that no list is cut short, exact targeting, the notice, the hidden `form` state, the
 path from overdue to reminder to silence, and unsafe links.
 
 **By hand-written script in real Chrome 159, on Linux, with invented people.** This
@@ -188,10 +230,14 @@ script is not part of the repo:
 
 | Measure | Before | After |
 | --- | --- | --- |
+| Most clicks to reach a broker | 22 | 3 |
 | Dashboard width on a 390 px phone | 451 px | 390 px |
-| Dashboard height on a 390 px phone | 1,937 px | 1,772 px |
+| Dashboard height on a 390 px phone | 1,937 px | 3,528 px |
 | Contrast of grey text on the page (4.5 is the WCAG AA minimum) | 4.48 | 5.71 |
-| Time to calculate the overview, about 1,000 brokers | 18 ms | 24 ms |
+| Time to calculate the overview, about 1,000 brokers | 18 ms | 26 ms |
+
+The page is longer than before, because it now holds three answers and the names behind
+them. The strip at the top is there so that nobody has to scroll to get the short version.
 
 **Not checked:** Safari and Firefox, a real phone, a screen reader, live broker
 sites, and the owner's own data.
@@ -209,7 +255,11 @@ sites, and the owner's own data.
    `<details>`. More than one filled button is then visible.
 5. **The Removals page keeps its layout.** Only its links, phone layout and button
    weight changed.
-6. **There are no automated browser tests.** They would need a package or a larger
+6. **Complaint routes are still only counted.** When a broker ignores a reminder, the engine
+   can name where to complain, but the app shows only how many such cases there are. That
+   text belongs to the complaint packet on the roadmap.
+7. **Another person's data takes extra clicks,** because you switch person first.
+8. **There are no automated browser tests.** They would need a package or a larger
    test helper. That is a separate decision.
 
 ## How to review this
@@ -228,11 +278,13 @@ a few letters. Do not send them.
 
 **Questions where another opinion would help**
 
-1. Is "ready" before "listed" the right order?
-2. Should "stuck" leave the list after some time, and what should bring it back?
-3. Is five letters a good batch size?
-4. Is any sentence in `steps.py` unclear, or does one promise more than the app knows?
-5. Does any status in the table lead to a step that cannot be finished?
+1. Does each section answer its question without explanation?
+2. Can you find information that takes more than three clicks?
+3. Is "ready" before "listed" the right order?
+4. Should "stuck" leave the list after some time, and what should bring it back?
+5. Is five letters a good batch size?
+6. Is any sentence in `steps.py` unclear, or does one promise more than the app knows?
+7. Does any status in the table lead to a step that cannot be finished?
 
 When you report a problem, please give the status, the data that triggers it, what
 you saw and what you expected. Say whether you ran it or only read the code.

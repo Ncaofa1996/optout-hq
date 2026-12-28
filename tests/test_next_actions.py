@@ -17,10 +17,10 @@ def row(status='new', **more):
             'overdue': False, 'due_at': 0, 'verdict_by': None, 'suggestion': None, **more}
 
 
-def listed(rows, **more):
+def stepped(rows):
     for one in rows:
         one['step'] = steps.next_step(one)
-    return [g['key'] for g in steps.next_groups(rows, **more)]
+    return rows
 
 
 class OneStepPerBroker(Case):
@@ -66,21 +66,37 @@ class OneStepPerBroker(Case):
                 self.assertEqual(steps.web_address(text), expected)
 
 
-class TheOrder(Case):
+class NeedsMyAttention(Case):
     def test_most_pressing_first(self):
-        rows = [row('new', search_url='https://a.example/s'), row('refused'), row('claimed'), row('review'), row('exposed'),
-                row('draft'), row('in_progress', overdue=True, due_at=1)]
-        self.assertEqual(listed(rows, scanned=False), ['overdue', 'ready', 'listed', 'review', 'check', 'stuck', 'scan'])
-
-    def test_no_new_letters_while_some_wait(self):
-        self.assertEqual(listed([row('new')]), ['batch'])
-        self.assertEqual(listed([row('new'), row('draft')]), ['ready'])
+        rows = stepped([row('new', search_url='https://a.example/s'), row('refused'), row('claimed'), row('review'), row('exposed'),
+                        row('draft'), row('in_progress', overdue=True, due_at=1)])
+        self.assertEqual([g['key'] for g in steps.attention(rows)], ['overdue', 'ready', 'listed', 'review', 'check', 'stuck'])
 
     def test_the_count_is_the_whole_group(self):
-        rows = [row('draft', key=str(n)) for n in range(9)]
-        listed(rows)
-        group = steps.next_groups(rows)[0]
+        group = steps.attention(stepped([row('draft', key=str(n)) for n in range(9)]))[0]
         self.assertEqual((group['count'], len(group['items'])), (9, steps.SHOWN))
+
+    def test_finished_and_untouched_brokers_stay_out(self):
+        rows = stepped([row(s) for s in ('verified', 'no_record', 'opted_out', 'clear', 'skipped', 'new', 'in_progress')])
+        self.assertEqual(steps.attention(rows), [])
+
+
+class WhatIsNext(Case):
+    def test_replies_by_date(self):
+        rows = stepped([row('in_progress', key=k, due_at=d) for k, d in (('none', 0), ('late', 30), ('soon', 10))]
+                       + [row('in_progress', key='overdue', due_at=1, overdue=True)])
+        self.assertEqual([i['key'] for i in steps.upcoming(rows)['items']], ['soon', 'late', 'none'])
+
+    def test_new_letters_wait_for_the_ones_that_are_ready(self):
+        free = steps.upcoming(stepped([row('new')]))['work'][0]
+        held = steps.upcoming(stepped([row('new'), row('draft')]))['work'][0]
+        self.assertEqual((free['key'], free['act'], held['key'], held['act']), ('batch', 'batch', 'batch', ''))
+        self.assertIn('First send the 1 that is ready', held['why'])
+
+    def test_nothing_is_in_two_answers(self):
+        rows = stepped([row(s, key=s) for s in app.STATUS_META])
+        now = {i['key'] for g in steps.attention(rows) for i in g['items']}
+        self.assertFalse(now & {i['key'] for i in steps.upcoming(rows)['items']})
 
 
 class OnRealRequests(Web):
@@ -131,15 +147,53 @@ class OnRealRequests(Web):
         self.sent_letter()
         for r in [r for r in app.collect()[1] if r['status'] == 'new'][:6]:
             store.set_verdict(r['key'], 'found')
-        groups = {g['key']: g['count'] for g in self.ask('GET', '/api/overview')[1]['next']}
-        self.assertEqual(groups['listed'], 6)
-        self.assertEqual(self.ask('GET', '/api/brokers?group=listed')[1]['total'], 6)
+        seen = self.ask('GET', '/api/overview')[1]
+        groups = {g['key']: g['count'] for g in seen['attention']}
+        self.assertEqual((groups['listed'], seen['upcoming']['count'], seen['kpis']['requested']), (6, 1, 1))
+        for group, count in (('listed', 6), ('waiting', 1), ('asked', 1)):
+            self.assertEqual(self.ask('GET', '/api/brokers?group=' + group)[1]['total'], count)
 
     def test_a_scan_is_offered_once_and_not_while_one_runs(self):
-        first = [g['key'] for g in app.overview()['next']]
-        self.assertEqual(first, ['scan', 'batch'])
+        self.assertEqual([w['key'] for w in app.overview()['upcoming']['work']], ['scan', 'batch'])
         self.scan()
-        self.assertNotIn('scan', [g['key'] for g in app.overview()['next']])
+        self.assertEqual([w['key'] for w in app.overview()['upcoming']['work']], ['batch'])
+
+    def test_completed_shows_what_you_finished_by_name(self):
+        engine.give_consent()
+        key = next(r['key'] for r in app.collect()[1] if r['type'] == 'people-search' and r['email'])
+        ref = self.post('/api/start', {'key': key})[1]['ref']
+        name = self.row(key)['name']
+        self.assertEqual(app.overview()['done'], [])                             # a written letter is not finished
+        self.post('/api/sent', {'refs': [ref], 'confirmed': 1})
+        self.post('/api/outcome', {'ref': ref, 'outcome': 'done'})
+        self.post('/api/verdict', {'key': key, 'verdict': 'clear'})
+        done = app.overview()['done']
+        self.assertEqual([(e['kind'], e['broker']) for e in done], [('verdict', key), ('outcome', key), ('sent', key)])
+        self.assertTrue(all(name in e['message'] for e in done))
+
+
+class NothingIsOutOfReach(Web):
+    """Every entry can be reached: no list is cut short without a page to turn to."""
+
+    def test_the_whole_history(self):
+        self.person()
+        for n in range(230):
+            store.add_event('scan', f'entry {n}')
+        seen = [e['message'] for page in (1, 2, 3) for e in self.ask('GET', f'/api/history?page={page}')[1]['events']]
+        self.assertEqual(seen, [f'entry {n}' for n in range(229, -1, -1)])
+
+    def test_the_whole_request_log(self):
+        self.person()
+        made = self.sent_letter()
+        state = engine.load()
+        state['requests'][made['ref']]['log'] = [f'line {n}' for n in range(12)]
+        engine.save(state)
+        self.assertEqual(len(engine.requests()[made['broker']]['log']), 12)
+
+    def test_every_gap_candidate(self):
+        self.person()
+        gaps = self.ask('GET', '/api/coverage')[1]['gaps']
+        self.assertEqual(len(gaps['candidates']), gaps['candidate_count'])
 
 
 class TheAssistantGetsNoNewPower(Case):

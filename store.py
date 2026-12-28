@@ -134,10 +134,18 @@ def add_event(kind, message, broker=None, ref=None):
                      (time.time(), kind, broker, ref, message))
 
 
-def events(limit=25):
+def events(limit=25, kinds=(), skip=0):
+    """The history, newest first. `kinds` keeps it to those."""
+    only = f"WHERE kind IN ({','.join('?' * len(kinds))}) " if kinds else ''
     with LOCK, _open() as conn:
-        rows = conn.execute('SELECT ts, kind, broker, ref, message FROM events ORDER BY id DESC LIMIT ?', (limit,)).fetchall()
+        rows = conn.execute('SELECT ts, kind, broker, ref, message FROM events ' + only + 'ORDER BY id DESC LIMIT ? OFFSET ?',
+                            (*kinds, limit, skip)).fetchall()
         return [dict(r) for r in rows]
+
+
+def event_count():
+    with LOCK, _open() as conn:
+        return conn.execute('SELECT COUNT(*) FROM events').fetchone()[0]
 
 
 def activity(days=30):

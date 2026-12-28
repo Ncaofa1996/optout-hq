@@ -7,6 +7,7 @@ const STATE = {
   overview: null,
   filters: { q: '', status: '', type: '', group: '', page: 1 },
   dir: { q: '', type: '', page: 1 },
+  history: { page: 1 },
   scan: null,
   optery: null,
   people: [],
@@ -168,14 +169,6 @@ function chartHtml(activity) {
     <div class="chart-axis"><span>${activity.length} days ago</span><span>today</span></div>`;
 }
 
-function feedHtml(events) {
-  if (!events.length) return `<div class="empty"><b>No activity yet</b>Run an exposure scan or draft your first letters.</div>`;
-  return `<ul class="feed">${events.map(e => `
-    <li><span class="dot ${esc(e.kind)}"></span>
-      <time>${esc(timeAgo(e.ts))}</time>
-      <span>${esc(e.message)}</span></li>`).join('')}</ul>`;
-}
-
 function typesHtml(types) {
   return types.map(t => `
     <div class="pipe-row" style="--name:170px;--end:74px">
@@ -202,28 +195,106 @@ function resultHtml(status, count, label, hint, tone, group) {
     <span class="n">${count}</span><span class="l">${esc(label)}</span><span class="hint">${esc(hint)}</span></button>`;
 }
 
-/* The steps come from steps.py, in order. The open group has the one filled button in view. */
-function nextHtml(o) {
-  const groups = o.next || [];
-  if (!groups.length) {
-    return `<div class="card empty"><b>Nothing needs you right now</b>${o.kpis.in_progress
-      ? `${o.kpis.in_progress} broker${o.kpis.in_progress === 1 ? '' : 's'} still to answer${o.next_due ? '. The next reply is due ' + esc(fmtDate(o.next_due)) : ''}.`
-      : 'You have no requests waiting for an answer.'}</div>`;
-  }
+/* 1. What needs my attention? The steps come from steps.py, in order. One group is open at a
+   time, so one filled button is in view. */
+function attentionHtml(o) {
+  const groups = o.attention;
+  if (!groups.length) return `<div class="card empty"><b>Nothing needs you right now</b>What comes next is below.</div>`;
   const open = groups.some(g => g.key === STATE.openGroup) ? STATE.openGroup : groups[0].key;
-  const main = ' primary';                                 // one group is open at a time, so one is in view
   return `<div class="next">${groups.map(g => {
-    const many = g.act === 'chase' || !g.items.length;     // one button does the whole group
+    const many = !!g.act;                                  // one button does the whole group
     return `<details class="card step" name="next" data-group="${esc(g.key)}" ${g.key === open ? 'open' : ''}>
-      <summary><span class="step-title">${esc(g.title)}</span><span class="count" aria-label="${g.count} broker${g.count === 1 ? '' : 's'}">${g.count}</span></summary>
+      <summary><span class="step-title">${esc(g.title)}</span><span class="count" aria-label="${brokers(g.count)}">${g.count}</span></summary>
       <p class="muted">${esc(g.why)}</p>
-      ${many ? `<button class="btn${main}" data-act="${esc(g.act)}">${esc(g.button)}</button>` : ''}
-      ${g.items.length ? `<ul class="steps">${g.items.map((i, n) => `
+      ${many ? `<button class="btn primary" data-act="${esc(g.act)}">${esc(g.button)}</button>` : ''}
+      <ul class="steps">${g.items.map((i, n) => `
         <li><div><b>${esc(i.name)}</b> ${pill(i.status, i.status_label)}<p class="muted">${esc(i.say)}</p></div>
-          <button class="btn${many ? ' ghost' : (n === 0 ? main : '')}" data-act="open-broker" data-key="${esc(i.key)}" aria-label="${esc((many ? 'Details' : i.button) + ': ' + i.name)}">${esc(many ? 'Details' : i.button)}</button></li>`).join('')}</ul>` : ''}
-      ${g.count > g.items.length && g.items.length ? `<button class="btn ghost" data-act="show-list" data-status="" data-group="${esc(g.key)}">See all ${g.count}</button>` : ''}
+          ${openButton(i, many ? 'Details' : i.button, many ? 'ghost' : (n === 0 ? 'primary' : ''))}</li>`).join('')}</ul>
+      ${g.count > g.items.length ? listButton('', g.key, `See all ${g.count}`) : ''}
     </details>`;
   }).join('')}</div>`;
+}
+
+/* 2. What was completed? */
+function doneHtml(o) {
+  const k = o.kpis;
+  return `<p class="muted part-note">You asked ${k.requested} of ${k.sites} sites. These results mean different things, so they are never added together.</p>
+  <div class="grid kpis">
+    ${resultHtml('', k.requested, 'Requests sent', 'by you', '', 'asked')}
+    ${resultHtml('verified', k.verified, 'Verified gone', 'you looked afterwards', 'good')}
+    ${resultHtml('claimed', k.claimed, 'Broker says removed', 'their word only', 'info')}
+    ${resultHtml('no_record', k.no_record, 'No record', 'they say they hold nothing', '')}
+    ${resultHtml('opted_out', k.opted_out, 'Opt-out only', 'deletion not confirmed', 'warn')}
+  </div>
+  <div class="card">
+    <h3>Finished lately</h3>
+    ${o.done.length ? historyHtml(o.done) : '<p class="muted">Nothing yet. Letters you send and listings you check appear here.</p>'}
+    <a class="btn ghost" href="#/history">See the full history</a>
+  </div>`;
+}
+
+/* 3. What is next? */
+function upcomingHtml(o) {
+  const u = o.upcoming;
+  const quiet = !o.attention.length;                       // then the first new task is the main button
+  return `<div class="grid two" style="align-items:start">
+    <div class="card">
+      <h3>Replies you are waiting for</h3>
+      ${u.items.length ? `<p class="muted">It is their turn. If a date passes, the broker moves up to "What needs my attention?".</p>
+      <ul class="steps">${u.items.map(i => `<li><div><b>${esc(i.name)}</b><p class="muted">${i.due_at ? 'Due ' + esc(fmtDate(i.due_at)) : 'No date set'}</p></div>${openButton(i, 'Details', 'ghost')}</li>`).join('')}</ul>
+      ${u.count > u.items.length ? listButton('', 'waiting', `See all ${u.count}`) : ''}` : '<p class="muted">None. You have no requests out.</p>'}
+    </div>
+    <div class="card">
+      <h3>New work, when you are ready</h3>
+      ${u.work.length ? `<ul class="steps">${u.work.map((w, n) => `<li><div><b>${esc(w.title)}</b><p class="muted">${esc(w.why)}</p></div>
+        ${w.act ? `<button class="btn ${quiet && n === 0 ? 'primary' : ''}" data-act="${esc(w.act)}">${esc(w.button)}</button>` : ''}</li>`).join('')}</ul>`
+      : '<p class="muted">Every people-search company on your list has been handled.</p>'}
+      <div class="row"><a class="btn ghost" href="#/removals">Choose letters yourself</a><a class="btn ghost" href="#/exposure">All brokers</a></div>
+    </div>
+  </div>`;
+}
+
+const brokers = n => `${n} broker${n === 1 ? '' : 's'}`;
+const openButton = (row, text, tone) => `<button class="btn ${tone}" data-act="open-broker" data-key="${esc(row.key)}" aria-label="${esc(text + ': ' + row.name)}">${esc(text)}</button>`;
+const listButton = (status, group, text) => `<button class="btn ghost" data-act="show-list" data-status="${esc(status)}" data-group="${esc(group)}">${esc(text)}</button>`;
+
+/* The three answers in one line each, before any scrolling. */
+function answersHtml(o) {
+  const need = o.attention.reduce((sum, g) => sum + g.count, 0);
+  const k = o.kpis;
+  const u = o.upcoming;
+  const next = u.items.length && u.items[0].due_at ? `Next reply due ${fmtDate(u.items[0].due_at)}`
+    : (u.work.length ? u.work[0].title : 'Nothing planned');
+  const answer = (id, question, text) => `<button data-act="jump" data-to="${id}"><span>${question}</span><b>${esc(text)}</b></button>`;
+  return `<div class="answers card">
+    ${answer('attention', 'What needs my attention?', need ? brokers(need) : 'Nothing')}
+    ${answer('done', 'What was completed?', `${k.requested} sent, ${k.verified} verified gone`)}
+    ${answer('upcoming', 'What is next?', next)}
+  </div>`;
+}
+
+function historyHtml(events) {
+  return `<ul class="feed">${events.map(e => `
+    <li><span class="dot ${esc(e.kind)}"></span><time title="${esc(new Date(e.ts * 1000).toLocaleString())}">${esc(fmtDate(e.ts))}</time>
+      <span class="grow">${esc(e.message)}</span>
+      ${e.broker ? `<button class="btn small" data-act="open-broker" data-key="${esc(e.broker)}" aria-label="Open the broker for: ${esc(e.message)}">Open</button>` : ''}</li>`).join('')}</ul>`;
+}
+
+/* Every page is one click away. A very long list gets a menu instead of a wall of numbers. */
+function pagesHtml(act, page, total, size) {
+  const pages = Math.max(1, Math.ceil(total / size));
+  if (pages === 1) return '';
+  const all = Array.from({ length: pages }, (_, n) => n + 1);
+  return `<nav class="pages" aria-label="Pages">${pages > 30
+    ? `<label class="field">Page<select data-pages="${act}">${all.map(n => `<option ${n === page ? 'selected' : ''}>${n}</option>`).join('')}</select></label>`
+    : all.map(n => `<button class="btn small" data-act="${act}" data-page="${n}" ${n === page ? 'aria-current="page"' : ''}>${n}</button>`).join('')}</nav>`;
+}
+
+async function viewHistory() {
+  const data = await api('/api/history?page=' + STATE.history.page);
+  return `<div class="page-head"><h1>Full history</h1><p>${data.total} entries, newest first.</p></div>
+  <div class="card">${data.events.length ? historyHtml(data.events) : '<div class="empty"><b>No history yet</b></div>'}</div>
+  ${pagesHtml('history-page', data.page, data.total, data.size)}`;
 }
 
 function viewDashboard() {
@@ -241,30 +312,21 @@ function viewDashboard() {
   return `
   <div class="page-head spread">
     <div>
-      <h1>What to do next</h1>
+      <h1>Dashboard</h1>
       <p>${esc(o.profile.name)} &middot; ${esc(o.profile.city || '')}${o.profile.region ? ', ' + esc(o.profile.region) : ''}</p>
     </div>
-    <div class="row">
-      <button class="btn" data-act="run-scan">Run exposure scan</button>
-      <a class="btn" href="#/removals">Write letters</a>
-    </div>
+    <form class="row find" role="search"><input id="find" type="search" aria-label="Find a broker" placeholder="Find a broker"><button class="btn">Find</button></form>
   </div>
 
+  ${answersHtml(o)}
   <div id="scan-now">${scanHtml()}</div>
-  ${nextHtml(o)}
 
-  <h2 class="part">Results so far</h2>
-  <p class="muted part-note">${k.requested} of ${k.sites} sites asked. These are separate results, so they are never added together.</p>
-  <div class="grid kpis">
-    ${resultHtml('verified', k.verified, 'Verified gone', 'you looked afterwards', 'good')}
-    ${resultHtml('claimed', k.claimed, 'Broker says removed', 'their word only', 'info')}
-    ${resultHtml('no_record', k.no_record, 'No record', 'they say they hold nothing', '')}
-    ${resultHtml('in_progress', k.in_progress, 'Waiting for them', k.overdue ? k.overdue + ' past the deadline' : 'none past the deadline', k.overdue ? 'warn' : '')}
-    ${resultHtml('', k.exposed, 'Listings up', k.scanned + ' sites looked at', k.exposed ? 'danger' : '', 'listed')}
-  </div>
+  <section aria-labelledby="attention"><h2 class="part" id="attention" tabindex="-1">What needs my attention?</h2>${attentionHtml(o)}</section>
+  <section aria-labelledby="done"><h2 class="part" id="done" tabindex="-1">What was completed?</h2>${doneHtml(o)}</section>
+  <section aria-labelledby="upcoming"><h2 class="part" id="upcoming" tabindex="-1">What is next?</h2>${upcomingHtml(o)}</section>
 
   <details class="more" id="more" ${STATE.openMore ? 'open' : ''}>
-  <summary>All numbers and history</summary>
+  <summary>All numbers</summary>
   <div class="grid two" style="align-items:start">
     <div class="card">
       <div class="spread" style="margin-bottom:4px">
@@ -282,7 +344,7 @@ function viewDashboard() {
         <span class="muted">${o.events.length ? 'latest ' + esc(timeAgo(o.events[0].ts)) : ''}</span>
       </div>
       ${chartHtml(o.activity)}
-      <div style="margin-top:18px">${feedHtml(o.events.slice(0, 8))}</div>
+      <a class="btn ghost" href="#/history">See the full history</a>
     </div>
   </div>
 
@@ -340,7 +402,6 @@ async function viewExposure() {
       <td class="muted nowrap" data-label="Sent">${r.sent_at ? esc(fmtDate(r.sent_at)) : ''}</td>
       <td class="right"><button class="btn small" data-act="open-broker" data-key="${esc(r.key)}" aria-label="Open ${esc(r.name)}">Open</button></td>
     </tr>`).join('');
-  const pages = Math.max(1, Math.ceil(data.total / data.size));
   return `
   <div class="page-head spread">
     <div>
@@ -367,7 +428,7 @@ async function viewExposure() {
       <select id="f-type">${[''].concat(types).map(t => `<option value="${esc(t)}" ${t === f.type ? 'selected' : ''}>${t ? esc(t) : 'Any category'}</option>`).join('')}</select>
       <button class="btn" data-act="apply-filters">Filter</button>
       <span class="muted">${data.total} sites</span>
-      ${f.group ? `<button class="btn small" data-act="apply-filters">Showing: ${esc(((o.next || []).find(g => g.key === f.group) || {}).title || 'one step only')}. Show all</button>` : ''}
+      ${f.group ? `<button class="btn small" data-act="apply-filters">Showing: ${esc((o.attention.find(g => g.key === f.group) || {}).title || { waiting: 'Replies you are waiting for', asked: 'Requests sent' }[f.group] || 'one step')}. Show all</button>` : ''}
     </div>
   </div>
   <div class="card" style="padding:0">
@@ -378,11 +439,7 @@ async function viewExposure() {
       </table>
     </div>
   </div>
-  <div class="row" style="justify-content:center;margin-top:16px">
-    <button class="btn" data-act="page" data-page="${f.page - 1}" ${f.page <= 1 ? 'disabled' : ''}>Previous</button>
-    <span class="muted">Page ${f.page} of ${pages}</span>
-    <button class="btn" data-act="page" data-page="${f.page + 1}" ${f.page >= pages ? 'disabled' : ''}>Next</button>
-  </div>`;
+  ${pagesHtml('page', f.page, data.total, data.size)}`;
 }
 
 /* ---------- removals ---------- */
@@ -531,7 +588,6 @@ async function viewBrokers() {
       <td data-label="Status">${pill(r.status, r.status_label)}</td>
       <td class="right"><button class="btn small" data-act="open-broker" data-key="${esc(r.key)}" aria-label="Open ${esc(r.name)}">Open</button></td>
     </tr>`).join('');
-  const pages = Math.max(1, Math.ceil(data.total / data.size));
   return `
   <div class="page-head">
     <h1>Broker Directory</h1>
@@ -550,11 +606,7 @@ async function viewBrokers() {
       <tbody>${rows || '<tr><td colspan="6"><div class="empty"><b>Nothing matches</b>Try another word.</div></td></tr>'}</tbody>
     </table></div>
   </div>
-  <div class="row" style="justify-content:center;margin-top:16px">
-    <button class="btn" data-act="dir-page" data-page="${d.page - 1}" ${d.page <= 1 ? 'disabled' : ''}>Previous</button>
-    <span class="muted">Page ${d.page} of ${pages}</span>
-    <button class="btn" data-act="dir-page" data-page="${d.page + 1}" ${d.page >= pages ? 'disabled' : ''}>Next</button>
-  </div>
+  ${pagesHtml('dir-page', d.page, data.total, data.size)}
 
   ${cov && cov.available ? `
   <div class="card" style="margin-top:24px">
@@ -592,7 +644,7 @@ async function viewBrokers() {
     <details>
       <summary style="cursor:pointer;font-weight:600;font-size:13px">In Optery's directory but not in your list (${cov.optery.only_theirs_count})</summary>
       <div class="row" style="gap:6px;margin-top:8px;max-height:220px;overflow:auto">
-        ${cov.optery.only_theirs.slice(0, 150).map(x => `<a class="pill" href="${esc(x.href || '#')}" target="_blank" rel="noopener" title="${esc(x.type || '')}">${esc(x.name)}</a>`).join('')}
+        ${cov.optery.only_theirs.map(x => `<a class="pill" href="${esc(x.href || '#')}" target="_blank" rel="noopener" title="${esc(x.type || '')}">${esc(x.name)}</a>`).join('')}
       </div>
     </details>
   </div>` : ''}
@@ -613,7 +665,7 @@ async function viewBrokers() {
     <details>
       <summary style="cursor:pointer;font-weight:600;font-size:13px">Domains DeleteMe lists that your list does not cover (${cov.deleteme.missing_count})</summary>
       <div class="row" style="gap:6px;margin-top:8px;max-height:220px;overflow:auto">
-        ${cov.deleteme.missing.slice(0, 300).map(m => `<span class="pill">${esc(m)}</span>`).join('')}
+        ${cov.deleteme.missing.map(m => `<span class="pill">${esc(m)}</span>`).join('')}
       </div>
     </details>
   </div>` : ''}
@@ -627,7 +679,7 @@ async function viewBrokers() {
     <p class="muted" style="font-size:12px;margin:0 0 10px">Optery's open list has ${cov.gaps.listed} brokers; ${cov.gaps.matched} are already in your list and ${cov.gaps.candidate_count} are not, ${cov.gaps.with_email} of them with a privacy email a request can go to. Adding one saves it to your list as <b>me-xxxx</b>, then draft for it like any other broker.</p>
     ${(cov.gaps.dishonorable_in_list || []).length ? `<p class="muted" style="font-size:12px;margin:0 0 10px"><b>DDB</b> marks Optery's "dishonorable" brokers - those it says ignore requests or obstruct them. ${cov.gaps.dishonorable_in_list.length} of your brokers are on that list: ${cov.gaps.dishonorable_in_list.map(n => esc(n)).join(', ')}. Expect a fight there; keep proof and escalate.</p>` : ''}
     <details>
-      <summary style="cursor:pointer;font-weight:600;font-size:13px">Review candidates (${Math.min(120, cov.gaps.candidate_count)} shown of ${cov.gaps.candidate_count})</summary>
+      <summary style="cursor:pointer;font-weight:600;font-size:13px">Review candidates (${cov.gaps.candidate_count})</summary>
       <div class="table-wrap" style="margin-top:10px;max-height:420px;overflow:auto">
         <table class="list">
           <thead><tr><th>Broker</th><th>Type</th><th>Privacy email</th><th>Tier</th><th></th></tr></thead>
@@ -737,8 +789,8 @@ async function openBroker(key) {
       ${verdictHtml(r)}` : ''}
 
       ${r.body && ['compose', 'form'].indexOf(r.step.act) < 0 ? `
-      <details class="more"><summary>The letter for ${esc(r.name)}</summary>
-      <p class="muted"><b>Subject:</b> ${esc(r.subject || '')}</p><pre>${esc(r.body)}</pre></details>` : ''}
+      <div class="section-title">The letter for ${esc(r.name)}</div>
+      <p class="muted" style="margin:0 0 4px"><b>Subject:</b> ${esc(r.subject || '')}</p><pre class="letter">${esc(r.body)}</pre>` : ''}
 
       <div class="section-title">Proof</div>
       <div class="row">
@@ -828,13 +880,15 @@ async function render() {
   else if (STATE.view === 'exposure') view.innerHTML = await viewExposure();
   else if (STATE.view === 'removals') view.innerHTML = await viewRemovals();
   else if (STATE.view === 'brokers') view.innerHTML = await viewBrokers();
+  else if (STATE.view === 'history') view.innerHTML = await viewHistory();
 }
 
 function route() {
   const hash = (location.hash || '#/dashboard').replace('#/', '');
-  STATE.view = ['dashboard', 'exposure', 'removals', 'brokers'].indexOf(hash) >= 0 ? hash : 'dashboard';
+  STATE.view = ['dashboard', 'exposure', 'removals', 'brokers', 'history'].indexOf(hash) >= 0 ? hash : 'dashboard';
   STATE.filters.page = 1;
   STATE.dir.page = 1;
+  STATE.history.page = 1;
   closeDrawer();
   render();
 }
@@ -855,6 +909,12 @@ async function act(name, node, ev) {
     if (name === 'save-profile') return saveProfile();
     if (name === 'close-drawer') return closeDrawer();
     if (name === 'open-broker') return openBroker(node.dataset.key);
+    if (name === 'jump') {
+      const part = $('#' + node.dataset.to);
+      part.scrollIntoView();
+      return part.focus({ preventScroll: true });
+    }
+    if (name === 'history-page') { STATE.history.page = +node.dataset.page; await render(); return scrollTo(0, 0); }
     if (name === 'show-list') {
       STATE.filters = { q: '', status: node.dataset.status, type: '', group: node.dataset.group, page: 1 };
       location.hash = '#/exposure';
@@ -1010,12 +1070,12 @@ async function act(name, node, ev) {
       };
       return render();
     }
-    if (name === 'page') { STATE.filters.page = +node.dataset.page; return render(); }
+    if (name === 'page') { STATE.filters.page = +node.dataset.page; await render(); return $('table.list').scrollIntoView(); }
     if (name === 'apply-dir') {
       STATE.dir = { q: $('#d-q').value.trim(), type: $('#d-type').value, page: 1 };
       return render();
     }
-    if (name === 'dir-page') { STATE.dir.page = +node.dataset.page; return render(); }
+    if (name === 'dir-page') { STATE.dir.page = +node.dataset.page; await render(); return $('table.list').scrollIntoView(); }
   } catch (problem) {
     toast(problem.message || String(problem), true);
     if (node.tagName === 'BUTTON') { node.disabled = false; node.textContent = label; }
@@ -1024,11 +1084,20 @@ async function act(name, node, ev) {
 
 document.addEventListener('change', (ev) => {
   if (ev.target.id === 'who-switch') act('person-switch', ev.target);
+  if (ev.target.dataset.pages) { ev.target.dataset.page = ev.target.value; act(ev.target.dataset.pages, ev.target); }
   if (ev.target.classList.contains('sent-box')) {
     const ticked = $$('.sent-box:checked').length;
     const button = $('#mark-chosen');
     button.disabled = !ticked;
     button.textContent = `Mark ${ticked} ticked letter${ticked === 1 ? '' : 's'} as sent`;
+  }
+});
+
+document.addEventListener('submit', (ev) => {
+  ev.preventDefault();
+  if (ev.target.classList.contains('find')) {
+    STATE.filters = { q: $('#find').value.trim(), status: '', type: '', group: '', page: 1 };
+    location.hash = '#/exposure';
   }
 });
 
@@ -1070,7 +1139,7 @@ document.addEventListener('keydown', (ev) => {
 window.addEventListener('hashchange', route);
 window.addEventListener('DOMContentLoaded', async () => {
   const hash = (location.hash || '#/dashboard').replace('#/', '');
-  if (['dashboard', 'exposure', 'removals', 'brokers'].indexOf(hash) >= 0) STATE.view = hash;
+  if (['dashboard', 'exposure', 'removals', 'brokers', 'history'].indexOf(hash) >= 0) STATE.view = hash;
   await reload();
   if (!STATE.overview.profile) openProfile();
 });
