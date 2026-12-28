@@ -47,13 +47,20 @@ CREATE TABLE IF NOT EXISTS scans (
     blocked INTEGER,
     note TEXT
 );
+CREATE TABLE IF NOT EXISTS site_checks (
+    site TEXT PRIMARY KEY,
+    at REAL NOT NULL,
+    result TEXT NOT NULL,
+    submitted_at REAL,
+    note TEXT
+);
 """
 
 
 # Columns added since the first version. Older databases get them on opening.
 ADDED = {'verdict_by': 'TEXT', 'suggestion': 'TEXT', 'suggestion_at': 'REAL', 'suggestion_why': 'TEXT'}
 SCAN_NOTE = 'auto scan: '
-VERSION = 2      # raise this, and add a step to _upgrade, whenever saved data changes shape
+VERSION = 4      # raise this, and add a step to _upgrade, whenever saved data changes shape
 
 
 def _db_path():
@@ -78,6 +85,10 @@ def _upgrade(conn, db):
         with contextlib.closing(sqlite3.connect(copy)) as target:
             conn.backup(target)
     conn.executescript(SCHEMA)
+    if 'submitted_at' not in {r['name'] for r in conn.execute('PRAGMA table_info(site_checks)')}:
+        conn.execute('ALTER TABLE site_checks ADD COLUMN submitted_at REAL')
+        conn.execute("UPDATE site_checks SET submitted_at = at WHERE result = 'submitted'")
+        conn.commit()
     have = {r['name'] for r in conn.execute('PRAGMA table_info(extras)')}
     if 'verdict_by' not in have:
         _verdicts_with_authors(conn, have)
@@ -238,6 +249,32 @@ def proof_pairs():
                           'days': round((last_after['ts'] - earlier[-1]['ts']) / 86400, 1)})
     pairs.sort(key=lambda p: p['after']['ts'], reverse=True)
     return pairs
+
+
+def site_checks():
+    """What the person found on the first 15 sites: {site: {result, at, submitted_at, note}}."""
+    with LOCK, _open() as conn:
+        return {r['site']: dict(r) for r in conn.execute('SELECT * FROM site_checks')}
+
+
+def set_site_check(site, result, note=None):
+    """Record a check with today's date. A note that is not given stays as it is, and so does
+    the date of the first request while there is one."""
+    now = time.time()
+    with LOCK, _open() as conn:
+        old = conn.execute('SELECT * FROM site_checks WHERE site = ?', (site,)).fetchone()
+        note = (old['note'] if old else '') if note is None else note
+        first = old['submitted_at'] if old else None
+        submitted = {'submitted': first or now, 'unclear': first, 'confirmed': first}.get(result)
+        conn.execute('INSERT OR REPLACE INTO site_checks (site, at, result, submitted_at, note) VALUES (?,?,?,?,?)',
+                     (site, now, result, submitted, note))
+
+
+def set_site_note(site, note):
+    """Change only the note. The check and its date stay."""
+    with LOCK, _open() as conn:
+        conn.execute("INSERT INTO site_checks (site, at, result, note) VALUES (?, 0, '', ?) "
+                     'ON CONFLICT(site) DO UPDATE SET note = excluded.note', (site, note))
 
 
 def add_scan(checked, found, blocked, note=''):

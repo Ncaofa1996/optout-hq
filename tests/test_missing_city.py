@@ -47,7 +47,7 @@ class ScanningNeedsACity(Web):
         self.assertEqual((status, answer['started'], answer.get('needs')), (200, False, 'city'))
         self.assertIn('city', answer['message'])
         self.assertIsNone(store.last_scan())
-        work = app.overview()['upcoming']['work'][0]
+        work = next(w for w in app.overview()['upcoming']['work'] if w['key'] == 'scan')
         self.assertEqual((work['key'], work['act'], work['button']), ('scan', 'add-city', 'Add your city'))
 
     def test_letters_still_work_without_a_city(self):
@@ -57,5 +57,5 @@ class ScanningNeedsACity(Web):
 
     def test_with_a_city_the_scan_runs(self):
         self.person()
-        self.assertEqual(app.overview()['upcoming']['work'][0]['act'], 'run-scan')
+        self.assertIn('run-scan', [w['act'] for w in app.overview()['upcoming']['work']])
         self.assertEqual(len(self.scan(1)), 1)

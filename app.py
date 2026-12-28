@@ -21,6 +21,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import engine
+import first_batch
 import people
 import search_urls
 import shots
@@ -62,7 +63,7 @@ IN_PROGRESS_STATES = ('sent', 'acknowledged', 'answered', 'answer_waiting',
 WAITING_STATES = ('sent', 'acknowledged', 'answered')
 VERDICTS = ('found', 'clear', 'reappeared')
 NOTICE_FIRST = 'Accept the sharing notice on the Removals page first: a request tells brokers your name and email.'
-FINISHED = ('sent', 'reply', 'outcome', 'verdict')      # history that means a step was completed, not only prepared
+FINISHED = ('site', 'sent', 'reply', 'outcome', 'verdict')      # history that means a step was completed, not only prepared
 SAW = {'found': 'found your listing', 'clear': 'did not find you', 'reappeared': 'found you listed again'}
 SAID = {'done': 'says it deleted your data', 'no_record': 'says it holds nothing', 'refused': 'refused'}
 
@@ -151,6 +152,7 @@ def collect():
             'search_url': search_urls.build_search_url(profile or {}, broker),
         })
         rows[-1]['privacy_url'] = steps.web_address(broker['rights_url']) or steps.web_address(broker['website'])
+        rows[-1]['warning'] = first_batch.warning(key, profile)
         rows[-1]['step'] = steps.next_step(rows[-1], consent, letters.get(key))
     return profile, rows
 
@@ -179,6 +181,7 @@ def overview():
     total_active = kpis['in_progress'] + kpis['drafts']
     # a draft has not asked anyone for anything, so it is not progress
     kpis['coverage'] = round(100 * kpis['requested'] / max(1, kpis['sites']), 1) if kpis['sites'] else 0
+    first = first_batch.checklist(profile, rows, store.site_checks())
     types = Counter(r['type'] for r in rows)
     removed_by_type = Counter(r['type'] for r in rows if r['status'] in ('verified', 'claimed', 'no_record'))
     return {
@@ -188,7 +191,8 @@ def overview():
         'kpis': kpis,
         'attention': steps.attention(rows),
         'done': store.events(5, FINISHED),
-        'upcoming': steps.upcoming(rows, bool(kpis['scanned']), SCAN['running'], bool(((profile or {}).get('city') or '').strip())),
+        'upcoming': steps.upcoming(rows, bool(kpis['scanned']), SCAN['running'], bool(((profile or {}).get('city') or '').strip()),
+                                   (first['checked'], first['total'], first['late'])) if profile else steps.upcoming([]),
         'pipeline': [
             {'key': 'verified', 'label': 'Verified gone', 'count': counts['verified']},
             {'key': 'claimed', 'label': 'Broker says removed', 'count': counts['claimed']},
@@ -547,6 +551,9 @@ class Handler(BaseHTTPRequestHandler):
                 if not row:
                     return self._json({'error': 'unknown broker'}, 404)
                 return self._json({**row, 'snapshots': store.snapshots(key), 'log': engine.requests().get(key, {}).get('log', [])})
+            if path == '/api/first':
+                profile, rows = collect()
+                return self._json(first_batch.checklist(profile, rows, store.site_checks()))
             if path == '/api/history':
                 page = max(1, int(params.get('page', ['1'])[0] or 1))
                 return self._json({'total': store.event_count(), 'page': page, 'size': 100, 'events': store.events(100, (), (page - 1) * 100)})
@@ -668,6 +675,33 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/skip':
                 done = engine.skip_broker(body.get('text', ''), bool(body.get('undo')))
                 return self._json(done)
+            if path == '/api/first':
+                site, result, note = first_batch.BY_ID.get(body.get('site')), body.get('result'), body.get('note')
+                if not site:
+                    return self._json({'error': 'unknown site'}, 404)
+                # notes save by themselves, so a page left open on another person must not write here
+                if 'person' in body and body['person'] != people.active():
+                    return self._json({'error': 'Another person is selected now. Reload the page.'}, 409)
+                if note is not None and (not isinstance(note, str) or len(note) > first_batch.NOTE_LIMIT):
+                    return self._json({'error': f'A note can have up to {first_batch.NOTE_LIMIT} characters.'}, 400)
+                if result is None:                      # only the note
+                    store.set_site_note(site['id'], note or '')
+                    return self._json({'ok': True})
+                problem = first_batch.may_record(store.site_checks().get(site['id']), result, body.get('again') is True)
+                if problem:
+                    return self._json({'error': problem}, 400)
+                if result == 'submitted' and body.get('confirmed') is not True:
+                    return self._json({'error': 'Confirm that you submitted the request yourself.'}, 400)
+                store.set_site_check(site['id'], result, note)
+                name = site['name']
+                said = {'works': f"You checked {name}: page and form are accessible", 'submitted': f"You submitted a request to {name} on their site",
+                        'unclear': f"It is not clear if {name} received your request", 'confirmed': f"{name} confirmed your request", 'refuses': f"{name} does not accept your state",
+                        'broken': f"You checked {name}: page or form is unavailable", '': f"You cleared your check of {name}"}
+                if result == 'submitted' and body.get('again') is True:
+                    said['submitted'] = f'You submitted another request to {name} on their site'
+                # not knowing is no finished step
+                store.add_event('site' if result not in ('', 'unclear') else 'note', said[result])
+                return self._json({'ok': True})
             if path == '/api/verdict':
                 key, verdict = body.get('key'), body.get('verdict')
                 if verdict not in VERDICTS:

@@ -154,9 +154,9 @@ class OnRealRequests(Web):
             self.assertEqual(self.ask('GET', '/api/brokers?group=' + group)[1]['total'], count)
 
     def test_a_scan_is_offered_once_and_not_while_one_runs(self):
-        self.assertEqual([w['key'] for w in app.overview()['upcoming']['work']], ['scan', 'batch'])
+        self.assertEqual([w['key'] for w in app.overview()['upcoming']['work']], ['first', 'scan', 'batch'])
         self.scan()
-        self.assertEqual([w['key'] for w in app.overview()['upcoming']['work']], ['batch'])
+        self.assertEqual([w['key'] for w in app.overview()['upcoming']['work']], ['first', 'batch'])
 
     def test_completed_shows_what_you_finished_by_name(self):
         engine.give_consent()

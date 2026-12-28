@@ -12,32 +12,30 @@ because each item relies on the ones before it.
 | Correct results and a safe local app (fixes 1 to 20) | Done |
 | Redirects, sent letters and assistant limits | Done |
 | Dashboard that answers three questions, within three clicks | Done |
-| First 15 sites, checked by hand | Next |
+| First 15 sites: the checklist | Done. The checks themselves are yours to make |
+| Practice mode and pause | Next |
 | Everything under "Later" | Not started |
 
 ## Next
 
-1. **First-batch checklist.** The 15 sites in the master plan, each with its
-   route, its verification type and the date somebody last checked it. Sites that
-   refuse Ohio residents are labeled.
-   *Done when:* all 15 routes have a checked date.
-2. **Practice mode and pause.** A clear banner, invented people only, and one
+1. **Practice mode and pause.** A clear banner, invented people only, and one
    switch that stops the daily job and the scans.
    *Done when:* a test proves that practice mode opens no broker page.
 
 ## Later, in this order
 
-3. **Listing records.** Save the exact link and what it shows, then recheck that
-   link instead of a search page.
-4. **Recheck schedule.** Two weeks after a broker says it is done, monthly for
+2. **Listing records.** Save the exact link and what it shows, then recheck that
+   link instead of a search page. This also covers the sites on the First 15 page that
+   are not on the broker list, so that a removal there can be verified too.
+3. **Recheck schedule.** Two weeks after a broker says it is done, monthly for
    three months, then every four months. It also brings "remind me later" for
-   requests that cannot move now.
-5. **Complaint packet.** One PDF with letters, dates and screenshots, and where to
+   requests that cannot move now, and a follow-up date for the First 15 sites.
+4. **Complaint packet.** One PDF with letters, dates and screenshots, and where to
    complain. You file it.
-6. **Export and delete a person,** including screenshots and backups.
-7. **Form helper.** A visible browser that fills in the form and stops before
+5. **Export and delete a person,** including screenshots and backups.
+6. **Form helper.** A visible browser that fills in the form and stops before
    submit.
-8. **Mailbox reading** with the engine's `inbox` command, once pasted replies
+7. **Mailbox reading** with the engine's `inbox` command, once pasted replies
    work well.
 
 ## Not planned
