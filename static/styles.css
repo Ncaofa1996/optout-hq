@@ -311,7 +311,7 @@ h1, h2, h3, b, p, dd, .step-title { overflow-wrap: anywhere; }
 .ticks label { display: flex; gap: 12px; align-items: flex-start; padding: 10px 0; border-bottom: 1px solid var(--line); cursor: pointer; }
 .ticks input { width: 20px; height: 20px; flex: none; margin: 1px 0 0; }
 .ticks span span { display: block; font-size: 13px; }
-.ticks label.field { flex-direction: column; align-items: stretch; gap: 6px; font-size: 14px; color: var(--text); cursor: auto; }
+.ticks label.field { flex-direction: column; align-items: stretch; gap: 6px; font-size: 14px; color: var(--ink); cursor: auto; }
 .whose { margin: 14px 0; }
 .whose label { display: flex; gap: 12px; align-items: flex-start; cursor: pointer; }
 .whose input { width: 20px; height: 20px; flex: none; margin: 1px 0 0; }
