@@ -12,6 +12,8 @@ Run it:
 
 Standard library only: no pip install, no build step, no CDN.
 
+More: [master plan](docs/master-plan.md), [roadmap](ROADMAP.md), [changelog](CHANGELOG.md).
+
 ## Chat with it via MCP
 
 `mcp_server.py` is a Model Context Protocol server over stdio (stdlib only). It
@@ -80,6 +82,7 @@ when you no longer need them: they hold the same personal history.
 | `coverage.py` | Compares your list with EasyOptOuts and Optery's public directory |
 | `static/` | Single-page UI (HTML/CSS/JS, hash routing) |
 | `vendor/fuck_data_brokers/` | Unmodified upstream engine, LICENSE kept (commit in `vendor/UPSTREAM.md`) |
+| `docs/` | The master plan |
 | `tests/` | Tests for the safety rules; `OPTOUT_HQ_DATA` points them at a temporary folder |
 | `data_sources/` | Captured third-party lists (EasyOptOuts sites, Optery directory) |
 | `data/` | Runtime: `fdb_home/` engine state, `app.db`, `shots/` |
