@@ -76,6 +76,8 @@ def t_status(_args):
         needs.append('No profile set — send optout_profile with name, email, city, region, place.')
     if k['exposed']:
         needs.append(f"{k['exposed']} site(s) still exposed.")
+    if k['review']:
+        needs.append(f"{k['review']} scanned site(s) need the person to look and decide.")
     if k['drafts']:
         needs.append(f"{k['drafts']} letter(s)/form(s) drafted and waiting to be sent.")
     if overdue:
@@ -100,14 +102,8 @@ def t_profile(args):
         return engine.profile() or {'error': 'no profile set'}
     return engine.set_profile(
         args.get('name'), args.get('email', ''), args.get('city', ''),
-        args.get('region', ''), args.get('country', 'United States'),
-        args.get('place', 'texas'), args.get('email2', ''))
-
-
-def t_consent(_args):
-    engine.give_consent()
-    store.add_event('consent', 'Accepted the warning (via MCP)')
-    return {'ok': True}
+        args.get('region', ''), args.get('country') or 'United States',
+        args.get('place'), args.get('email2', ''))
 
 
 def t_people(_args):
@@ -115,12 +111,12 @@ def t_people(_args):
 
 
 def t_person(args):
+    country = args.get('country') or 'United States'
+    place = engine.resolve_place(args.get('place'), args.get('region'), country)
     slug = people.add(args.get('name', ''), args.get('email', ''), args.get('city', ''),
-                      args.get('region', ''), args.get('country', 'United States'),
-                      args.get('place', 'us_other'), args.get('email2', ''))
+                      args.get('region', ''), country, place, args.get('email2', ''))
     profile = engine.set_profile(args.get('name', ''), args.get('email', ''), args.get('city', ''),
-                                 args.get('region', ''), args.get('country', 'United States'),
-                                 args.get('place', 'us_other'), args.get('email2', ''))
+                                 args.get('region', ''), country, place, args.get('email2', ''))
     store.add_event('profile', f"Profile created for {profile.get('name')} (via MCP)")
     return {'slug': slug, 'profile': profile}
 
@@ -150,7 +146,8 @@ def t_broker(args):
 
 def t_draft(args):
     if not engine.consent_given():
-        return {'error': 'Confirm the warning first (optout_consent): these letters tell brokers your name and email.'}
+        return {'error': 'The person has not accepted the sharing warning yet: these letters give brokers their name and '
+                         'email. Only they can accept it, on the Removals page in the browser.'}
     made = engine.draft_letters(int(args.get('limit', 20) or 20), args.get('kind', ''), args.get('match', ''))
     for item in made:
         store.add_event('draft', f"Letter drafted for {item['name']} (via MCP)", broker=item['broker'], ref=item['ref'])
@@ -238,7 +235,7 @@ def t_report(_args):
     name = (ov['profile'] or {}).get('name', 'Not set')
     when = time.strftime('%Y-%m-%d %H:%M')
     lines = [f"# Data removal progress - {name}", f"_Generated {when}_", "",
-             f"- Sites tracked: **{k['sites']}**  |  Removed: **{k['removed']}**  |  No record: **{k['no_record']}**",
+             f"- Sites tracked: **{k['sites']}**  |  Verified gone: **{k['verified']}**  |  Broker says removed: **{k['claimed']}**  |  No record: **{k['no_record']}**",
              f"- In progress: **{k['in_progress']}**  |  Drafts & forms: **{k['drafts']}**  |  Exposed: **{k['exposed']}**",
              f"- Overdue: **{k['overdue']}**  |  Scanned: **{k['scanned']}**  |  Coverage: **{k['coverage']}%**", ""]
     exposed = [r for r in rows if r.get('is_exposed')]
@@ -259,7 +256,7 @@ def t_report(_args):
     lines.append("## Recent activity")
     lines += [f"- {e['kind']}: {e['message']}" for e in ov['events'][:15]]
     lines.append("")
-    lines.append("_A sent letter is not a deletion. 'Removed' means the broker said so or you verified it._")
+    lines.append("_A sent letter is not a deletion. 'Broker says removed' is their claim; 'Verified gone' means the person looked afterwards._")
     return {'markdown': '\n'.join(lines)}
 
 
@@ -272,7 +269,6 @@ TOOLS = [
      {'name': {'type': 'string'}, 'email': {'type': 'string'}, 'city': {'type': 'string'},
       'region': {'type': 'string'}, 'country': {'type': 'string'}, 'place': {'type': 'string'},
       'email2': {'type': 'string'}}, t_profile),
-    ('optout_consent', 'Accept the warning before the first batch of letters.', {}, t_consent),
     ('optout_people', 'List the people in this install and which is active.',
      {}, t_people),
     ('optout_person', 'Add a new person and make them active (name, email, city, region, place).',
@@ -286,7 +282,7 @@ TOOLS = [
       'size': {'type': 'integer'}}, t_brokers),
     ('optout_broker', 'Full detail for one broker: state, request log, snapshots, proof pairs.',
      {'key': {'type': 'string'}, 'name': {'type': 'string'}}, t_broker),
-    ('optout_draft_letters', 'Draft removal letters (needs optout_consent first).',
+    ('optout_draft_letters', 'Draft removal letters. The person must first accept the sharing warning in the browser.',
      {'limit': {'type': 'integer'}, 'kind': {'type': 'string'}, 'match': {'type': 'string'}}, t_draft),
     ('optout_letters', 'List the draft letters and forms waiting to be sent, with their bodies.',
      {}, t_letters),
@@ -296,9 +292,9 @@ TOOLS = [
      {'ref': {'type': 'string'}, 'text': {'type': 'string'}}, t_reply),
     ('optout_chase', 'Draft reminders for overdue requests and list where to complain.', {}, t_chase),
     ('optout_followups', 'List queued follow-up mail (reminders, counters) not yet sent.', {}, t_followups),
-    ('optout_verdict', 'Record an exposure verdict for a broker: found, clear or reappeared.',
+    ('optout_verdict', 'Record what the person says they saw on a broker\'s site: found, clear or reappeared. Never decide this from a scan hint.',
      {'key': {'type': 'string'}, 'verdict': {'type': 'string'}, 'note': {'type': 'string'}}, t_verdict),
-    ('optout_scan', 'Run the assisted exposure scan on up to N checkable sites (screenshot + name check).',
+    ('optout_scan', 'Run the assisted exposure scan on up to N checkable sites. It saves screenshots and hints; only the person decides.',
      {'limit': {'type': 'integer'}}, t_scan),
     ('optout_coverage', 'Coverage comparison numbers vs EasyOptOuts, Optery, DeleteMe and the gap worklist.',
      {}, t_coverage),
@@ -371,7 +367,8 @@ def _handle_call(msg):
     params = msg.get('params', {}) or {}
     name = params.get('name', '')
     arguments = params.get('arguments') or {}
-    result = _dispatch_tool(name, arguments)
+    with people.acting_as(people.active()):      # one person per call, whoever is switched to meanwhile
+        result = _dispatch_tool(name, arguments)
     if isinstance(result, dict) and 'error' in result and set(result.keys()) == {'error'}:
         return {'content': [{'type': 'text', 'text': result['error']}], 'isError': True}
     return {'content': [{'type': 'text', 'text': json.dumps(result, ensure_ascii=False, default=str)}]}

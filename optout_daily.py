@@ -14,6 +14,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 import engine  # noqa: E402
+import people  # noqa: E402
 import store   # noqa: E402
 
 DRAFT_TARGET = 5   # letters kept waiting to send
@@ -26,6 +27,7 @@ def main():
     if not engine.consent_given():
         return 0                      # warning not accepted yet: leave it alone
 
+    engine.refresh_drafts()
     lines = []
 
     chased = engine.chase()
@@ -54,4 +56,5 @@ def main():
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    with people.acting_as(people.active()):     # one person for the whole run
+        sys.exit(main())

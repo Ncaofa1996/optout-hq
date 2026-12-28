@@ -64,6 +64,9 @@ def _find(catalogue, items):
 
 
 def summary(catalogue):
+    """The report history, or None when no report was imported (the folder is private, so a fresh copy has none)."""
+    if not SOURCE.exists():
+        return None
     data = load()
     removed = _find(catalogue, data['removal_report']['itemized'])
     exposed = _find(catalogue, data['exposure_report']['items'])
@@ -81,17 +84,22 @@ def summary(catalogue):
 
 
 def apply(catalogue):
-    """Write the two itemized lists into the tracker: removed -> clear, exposed -> found."""
+    """Write the two itemized lists into the tracker: removed -> clear, exposed -> found.
+    A verdict you set yourself is kept."""
+    if not SOURCE.exists():
+        return 0
     data = load()
     changed = 0
     for item in _find(catalogue, data['exposure_report']['items']):
         if item['broker']:
-            store.set_verdict(item['broker']['key'], 'found', 'Optery exposure report 2026-07-30 (' + item['tier'] + ')')
+            if not store.set_verdict(item['broker']['key'], 'found', 'Optery exposure report 2026-07-30 (' + item['tier'] + ')', by='optery'):
+                continue
             store.add_event('optery', f"Optery reported exposed: {item['name']}", broker=item['broker']['key'])
             changed += 1
     for item in _find(catalogue, data['removal_report']['itemized']):
         if item['broker']:
-            store.set_verdict(item['broker']['key'], 'clear', 'Optery removal report 2026-05 (' + item['tier'] + ')')
+            if not store.set_verdict(item['broker']['key'], 'clear', 'Optery removal report 2026-05 (' + item['tier'] + ')', by='optery'):
+                continue
             store.add_event('optery', f"Optery reported removed: {item['name']}", broker=item['broker']['key'])
             changed += 1
     return changed

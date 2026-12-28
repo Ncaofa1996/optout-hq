@@ -8,6 +8,7 @@ Run it:
 
     ./run.sh                 # http://127.0.0.1:8787
     python3 app.py --port 9000
+    python3 -m unittest      # tests: invented people, no network, no email
 
 Standard library only: no pip install, no build step, no CDN.
 
@@ -22,7 +23,10 @@ hermes mcp add optouthq -- python3 ~/optout-hq/mcp_server.py
 # other clients: add the same command as a stdio MCP server in their config
 ```
 
-Tools: `optout_status`, `optout_profile`, `optout_consent`, `optout_people`,
+The sharing warning before the first letters can only be accepted by you, on the
+Removals page. An assistant cannot draft until you have.
+
+Tools: `optout_status`, `optout_profile`, `optout_people`,
 `optout_person`, `optout_person_switch`, `optout_brokers`, `optout_broker`,
 `optout_draft_letters`, `optout_letters`, `optout_mark_sent`, `optout_reply`,
 `optout_chase`, `optout_followups`, `optout_verdict`, `optout_scan`,
@@ -35,6 +39,17 @@ state, SQLite and screenshots) and a registry in `data/people.json` remembering
 who is active. The header's **+ Person** adds someone and the dropdown switches
 between them; `POST /api/person` and `POST /api/person/switch` do the same over
 the API. The daily cron currently acts on the *active* person only.
+
+Each request, scan and daily run stays with the person it started for, even if
+you switch while it is running.
+
+## Who can use the app
+
+The server answers only to `127.0.0.1` and `localhost`. Changes must come from
+the app's own page, as JSON, with a token that is new at every start, so other
+websites open in your browser cannot use it. A script that posts to the API has
+to read the token from the page. To open the app under a private name, such as a
+Tailscale one, start it with `--allow-host that-name`.
 
 ## Version control
 
@@ -53,19 +68,24 @@ replies and screenshots never leave this Mac.
 | `search_urls.py` | Best-effort people-search URL templates (assisted check) |
 | `coverage.py` | Compares your list with EasyOptOuts and Optery's public directory |
 | `static/` | Single-page UI (HTML/CSS/JS, hash routing) |
-| `vendor/fuck_data_brokers/` | Unmodified upstream engine, LICENSE kept |
+| `vendor/fuck_data_brokers/` | Unmodified upstream engine, LICENSE kept (commit in `vendor/UPSTREAM.md`) |
+| `tests/` | Tests for the safety rules; `OPTOUT_HQ_DATA` points them at a temporary folder |
 | `data_sources/` | Captured third-party lists (EasyOptOuts sites, Optery directory) |
 | `data/` | Runtime: `fdb_home/` engine state, `app.db`, `shots/` |
 
 ## What it does
 
 - **Profile**: name, email, city, state, place (which privacy law the letters cite).
+  The place is worked out from the state. Where the engine has no law to quote,
+  such as Ohio, `engine.py` gives its "Another US state" letter wording that rests
+  on the broker's own privacy policy instead of a state law that may not exist.
 - **Exposure Report**: every broker in your region's list with a status and proof.
 - **Removals**: draft email letters and form sheets with the engine, copy them,
   mark them sent; the engine starts its reply clock on each one.
 - **Exposure check (assisted)**: a best-effort search link per people-search
-  brand, a headless screenshot for proof, an auto-verdict marked as heuristic,
-  and a manual override (found / not found / reappeared).
+  brand, a headless screenshot, and a hint ("name seen on the page"). Hints are
+  marked **Needs review** and never count as a result: only you set found, not
+  found or reappeared, and a later scan never changes what you set.
 - **Broker Directory**: search the list, see how each site takes an opt-out.
 - **Progress Report**: printable page at `/api/report`.
 
@@ -75,8 +95,10 @@ replies and screenshots never leave this Mac.
   engine's own `send`/`inbox` path with your mailbox configured.
 - It does not scan people-search sites reliably. Those sites are Cloudflare-gated
   or change their URLs; the check is assisted, never advertised as automated.
-- A sent letter is not a deletion. "Removed" means the broker said so (engine
-  `done`) or you verified it. "No record" means they hold nothing.
+- A sent letter is not a deletion. **Broker says removed** is their claim (engine
+  `done`). **Verified gone** means you looked after the request and it was not
+  there. **Still listed** means you looked and it was. "No record" is what they
+  said they hold.
 
 ## Daily routine
 
@@ -162,7 +184,8 @@ Three Optery PDFs are parsed into `data_sources/optery_reports/parsed.json`
 
 The dashboard shows that history and an **Import into tracking** button
 (`POST /api/optery/apply`): exposed items become `found` verdicts, the May
-removals become `clear`, each with the report date in the note. Names that do
+removals become `clear`, each with the report date in the note. A verdict you set
+yourself is kept. Without the private reports folder, the card is not shown. Names that do
 not match a broker in the list are shown as unmatched rather than guessed.
 
 ## Attribution

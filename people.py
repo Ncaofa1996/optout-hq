@@ -10,16 +10,19 @@ not cache it), so switching the active person and re-setting FDB_HOME is enough
 to redirect the vendored engine - no reload needed.
 """
 
+import contextlib
 import json
+import os
 import re
 import threading
 import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-DATA = ROOT / 'data'
+DATA = Path(os.environ.get('OPTOUT_HQ_DATA') or ROOT / 'data')   # the tests point this at a temporary folder
 REGISTRY = DATA / 'people.json'
 LOCK = threading.RLock()
+_PINNED = threading.local()
 
 
 def _load():
@@ -57,7 +60,22 @@ def get(slug):
 
 
 def active():
-    return _load().get('active')
+    """The person this thread works for: the pinned one, or else the one selected in the app."""
+    slug = getattr(_PINNED, 'slug', None)
+    return slug if slug is not None else _load().get('active')
+
+
+@contextlib.contextmanager
+def acting_as(slug):
+    """Keep this thread on one person, whoever is selected in the meantime.
+    A request, a scan and the daily run each start with this, so a switch
+    halfway through can never send one person's results to another."""
+    before = getattr(_PINNED, 'slug', None)
+    _PINNED.slug = slug
+    try:
+        yield
+    finally:
+        _PINNED.slug = before
 
 
 def person_dir(slug):
@@ -76,6 +94,12 @@ def person_shots(slug):
     return DATA / 'people' / slug / 'shots'
 
 
+def _follow(slug):
+    """The thread that switches or adds a person carries on with that person."""
+    if getattr(_PINNED, 'slug', None) is not None:
+        _PINNED.slug = slug
+
+
 def set_active(slug):
     with LOCK:
         reg = _load()
@@ -83,6 +107,7 @@ def set_active(slug):
             raise KeyError('no such person: ' + slug)
         reg['active'] = slug
         _save(reg)
+        _follow(slug)
 
 
 def add(name, email, city, region, country, place, email2='', slug=None):
@@ -100,4 +125,5 @@ def add(name, email, city, region, country, place, email2='', slug=None):
         }
         reg['active'] = slug
         _save(reg)
+        _follow(slug)
         return slug
