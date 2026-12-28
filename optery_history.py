@@ -1,4 +1,4 @@
-"""Optery history imported from Marcel's reports (data_sources/optery_reports/parsed.json).
+"""Optery history imported from saved Optery reports (data_sources/optery_reports/parsed.json).
 
 The PDFs give summary counts plus two itemized lists: 11 brokers removed
 (Removal Report, May 2026) and 15 exposed profiles still found (Exposure Report,

@@ -9,7 +9,7 @@ already drive.
 
 Standard library only. Register with:
 
-    hermes mcp add optouthq -- python3 /Users/marcelcunningham/optout-hq/mcp_server.py
+    hermes mcp add optouthq -- python3 ~/optout-hq/mcp_server.py
 
 Speaks JSON-RPC 2.0, newline-delimited, on stdin/stdout.
 """

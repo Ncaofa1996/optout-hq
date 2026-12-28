@@ -75,7 +75,7 @@ async function openProfile(mode) {
       </div>
       <p class="muted" style="margin-top:0">The engine keeps your answers on this computer. No street address, no birthday, no ID.</p>
       <div class="form-grid">
-        <label class="field full">Full legal name<input id="p-name" value="${esc(profile.name || '')}" placeholder="Marcel Cunningham"></label>
+        <label class="field full">Full legal name<input id="p-name" value="${esc(profile.name || '')}" placeholder="Jane Doe"></label>
         <label class="field">Email (brokers reply here)<input id="p-email" type="email" value="${esc(profile.email || '')}" placeholder="you@example.com"></label>
         <label class="field">Other emails brokers may hold (optional)<input id="p-email2" value="${esc(profile.email2 || '')}" placeholder="old@example.com"></label>
         <label class="field">City<input id="p-city" value="${esc(profile.city || '')}" placeholder="Austin"></label>
