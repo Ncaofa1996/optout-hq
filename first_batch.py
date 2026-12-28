@@ -1,61 +1,77 @@
-"""The first 15 sites: where to ask, what to expect, and when somebody last looked.
+"""The first 15 sites: where to ask, what to expect, and what somebody found there.
 
-`seen` is what the project saw when it opened the page on that date, with no name
-entered and nothing submitted. It is not a result for you: only your own check counts
-in the app. Sources: the master plan, and the pages themselves."""
+Two records are kept apart. `test` is what the project saw when it opened the page once,
+with nothing entered. The person's own check is stored with their data, and only that
+counts. The full test record is docs/first-15-test.md."""
 
 import time
 
 DAY = 86400
 STALE_DAYS = 120         # routes break often, so a check is due again after about four months
-RESULTS = {'works': 'The page works', 'submitted': 'Request submitted', 'refuses': 'Refuses my state', 'broken': 'Page is broken'}
+REPLY_DAYS = 14          # a submitted request with no confirmation after this long needs another look
+NOTE_LIMIT = 500
 
-SEEN = '2026-12-28'
-OPENED, UNREAD, REFUSES = 'opened', 'unread', 'refuses'
-TURNED_AWAY = 'The site turned the project\'s test browser away. Your own browser may do better.'
-CANNOT = 'The project\'s test browser cannot open this site. Your own browser can.'
+# What a person can record. Each is one fact, and none of them says that a listing is gone.
+RESULTS = {
+    'works': 'Page and form are accessible, nothing submitted',
+    'submitted': 'Submitted, waiting for confirmation',
+    'confirmed': 'They confirmed the request',
+    'refuses': 'My state is not accepted',
+    'broken': 'Page or form is unavailable',
+}
+
+# How far the project's test got. No form was filled in, so none is proven to work.
+REACHED = {
+    'form': 'The form was visible. It was not filled in.',
+    'first': 'Only the first step was visible. The steps after it were not tested.',
+    'left_out': 'The form was visible, but it leaves out some states.',
+    'refused': 'The site turned the test browser away. Your own browser may work.',
+    'not_opened': 'The test browser is not able to open this site. Your own browser may work.',
+}
+TESTED = '2026-12-28'
+RECORD = 'docs/first-15-test.md'
 
 SITES = [
     {'id': 'peopleconnect', 'name': 'PeopleConnect', 'covers': 'Intelius, TruthFinder, Instant Checkmate, US Search',
      'brokers': ['ca-1242', 'ca-1241', 'ca-1243'], 'url': 'https://suppression.peopleconnect.us/login',
      'expect': 'Enter an email address, then follow the link they send. It hides your report when somebody searches your name. It does not delete your data.',
-     'seen': OPENED, 'saw': 'The page opened and asked for an email address.'},
+     'reached': 'first', 'saw': 'It asked for an email address.'},
     {'id': 'spokeo', 'name': 'Spokeo', 'covers': '', 'brokers': ['ca-1361'], 'url': 'https://www.spokeo.com/optout',
-     'expect': 'Paste the address of your listing. Expect a CAPTCHA and an emailed link, once for each listing.', 'seen': UNREAD, 'saw': TURNED_AWAY},
+     'expect': 'Paste the address of your listing. Expect a CAPTCHA and an emailed link, once for each listing.', 'reached': 'refused', 'saw': 'Access denied (HTTP 403).'},
     {'id': 'thatsthem', 'name': 'ThatsThem', 'covers': '', 'brokers': [], 'url': 'https://thatsthem.com/optout',
      'expect': 'The form requires your street address, phone and email. Give only what your listing already shows. Check it even after Spokeo.',
-     'seen': OPENED, 'saw': 'The form opened and lists every state. It says requests take about 72 hours.'},
+     'reached': 'form', 'saw': 'It lists every state, and says requests take about 72 hours.'},
     {'id': 'whitepages', 'name': 'Whitepages', 'covers': '', 'brokers': ['ca-1170'], 'url': 'https://www.whitepages.com/suppression-requests',
-     'expect': 'Expect an automated call to your phone, once for each listing.', 'seen': UNREAD, 'saw': CANNOT},
+     'expect': 'Expect an automated call to your phone, once for each listing.', 'reached': 'not_opened', 'saw': ''},
     {'id': 'beenverified', 'name': 'BeenVerified', 'covers': 'PeopleLooker, NeighborWho, Ownerly, NumberGuru, Bumper', 'brokers': ['ca-1322'],
      'url': 'https://www.beenverified.com/svc/optout/search/comprehensive_optouts', 'expect': 'One company with several sites. Check each site afterwards.',
-     'seen': UNREAD, 'saw': CANNOT},
+     'reached': 'not_opened', 'saw': ''},
     {'id': 'mylife', 'name': 'MyLife', 'covers': '', 'brokers': ['ca-1387'], 'url': 'https://www.mylife.com/privacyrequest',
      'expect': 'The form requires your birth year, ZIP code, an email check and a CAPTCHA. For states without a privacy law, they say they accept requests at their own discretion.',
-     'seen': OPENED, 'saw': 'The form opened and lists every state.'},
+     'reached': 'form', 'saw': 'It lists every state.'},
     {'id': 'checkpeople', 'name': 'CheckPeople', 'covers': 'FreePeopleSearch, Information.com, PublicRecord.com and Unmask each need their own request',
      'brokers': ['ca-1532', 'ca-1535', 'ca-1533', 'ca-1545', 'ca-1534'], 'url': 'https://checkpeople.com/opt-out',
      'expect': 'Enter an email address, then follow the link they send. A guide reported this form broken in October 2026. If it fails, send the letter instead.',
-     'seen': OPENED, 'saw': 'The first page opened. Whether the emailed link works is not known.'},
+     'reached': 'first', 'saw': 'It asked for an email address. Whether the emailed link works is not known.'},
     {'id': 'ohioresident', 'name': 'Ohio Resident Database', 'covers': '', 'brokers': ['more-ohio-resident-database'],
-     'url': 'https://www.ohioresidentdatabase.com/opt-out', 'expect': 'You need the address of your listing.', 'seen': UNREAD, 'saw': TURNED_AWAY},
+     'url': 'https://www.ohioresidentdatabase.com/opt-out', 'expect': 'You need the address of your listing.', 'reached': 'refused', 'saw': 'A security check did not let the test browser through.'},
     {'id': 'infotracer', 'name': 'InfoTracer', 'covers': '', 'brokers': ['ca-1020'], 'url': 'https://infotracer.com/optout/', 'expect': 'Nobody has tried this one yet.',
-     'seen': UNREAD, 'saw': TURNED_AWAY},
+     'reached': 'refused', 'saw': 'It answered that the page was requested too many times.'},
     {'id': 'veripages', 'name': 'Veripages', 'covers': '', 'brokers': [], 'url': 'https://veripages.com/inner/control-privacy',
      'expect': 'Press "Start removal process", then confirm by email. Online they remove one record. For more, write to the support address on the page.',
-     'seen': OPENED, 'saw': 'The first page opened. The form behind it turned the test browser away.'},
+     'reached': 'first', 'saw': 'The form behind the first page turned the test browser away.'},
     {'id': 'spyfly', 'name': 'SpyFly', 'covers': '', 'brokers': ['ca-1543'], 'url': 'https://www.spyfly.com/help-center/privacy-requests',
-     'expect': 'Use the form, or send the letter.', 'seen': UNREAD, 'saw': TURNED_AWAY},
+     'expect': 'Use the form, or send the letter.', 'reached': 'refused', 'saw': 'A security check did not let the test browser through.'},
     {'id': 'nuwber', 'name': 'Nuwber', 'covers': '', 'brokers': ['ca-1042'], 'url': 'https://nuwber.com/removal/link',
-     'expect': 'Paste the address of your listing, or send the letter.', 'seen': UNREAD, 'saw': TURNED_AWAY},
+     'expect': 'Paste the address of your listing, or send the letter.', 'reached': 'refused', 'saw': 'It answered "you have been blocked".'},
     {'id': 'openpeoplesearch', 'name': 'OpenPeopleSearch', 'covers': '', 'brokers': ['more-openpeoplesearch'], 'url': 'https://openpeoplesearch.com/Consumer',
-     'expect': 'Choose your state first. They confirm the opt-out, not a deletion.', 'seen': OPENED, 'saw': 'The page opened. It says it accepts every state, and lists Ohio.'},
+     'expect': 'Choose your state first. They confirm the opt-out, not a deletion.', 'reached': 'first', 'saw': 'It says it accepts every state, and its list includes Ohio.'},
     {'id': 'gladiknow', 'name': 'GladIKnow', 'covers': '', 'brokers': ['more-gladiknow'], 'url': 'https://gladiknow.com/opt-out',
      'expect': 'You must choose a state, and only some are offered. Never choose a state you do not live in.',
-     'states': 'CA CO CT DE IN IA KY MD MN MT NE NH NJ OR RI TN TX UT VA', 'seen': OPENED, 'saw': 'The form opened, and it offers only 19 states.'},
+     'states': 'CA CO CT DE IN IA KY MD MN MT NE NH NJ OR RI TN TX UT VA', 'reached': 'left_out', 'saw': 'It offers 19 states. Ohio is not one of them.'},
     {'id': 'acxiom', 'name': 'Acxiom', 'covers': '', 'brokers': ['ca-1175'], 'url': 'https://www.acxiom.com/optout/',
      'expect': 'Choose addresses, phones and emails, then answer the email they send. This is marketing data, so there is no public listing to check.',
-     'seen': OPENED, 'saw': 'The form opened. It says it accepts requests nationwide.'},
+     'reached': 'form', 'saw': 'It says it accepts requests nationwide.'},
 ]
 BY_ID = {site['id']: site for site in SITES}
 
@@ -88,28 +104,48 @@ def warning(key, profile):
     no_law = place == 'us_other' or place == 'other' and state_code(region)      # a US state the engine has no law for
     for site in SITES:
         if key in site['brokers'] and leaves_out(site, profile):
-            return f"{site['name']}'s form did not offer {region} on {SEEN}. Never choose a state you do not live in."
+            return f"{site['name']}'s form did not offer {region} on {TESTED}. Never choose a state you do not live in."
     if key in REPORTED and no_law:
         return f'{REPORTED[key]}: reported to turn away people in states without a privacy law, such as {region}. Try once, with your real state.'
     return ''
 
 
 def is_due(check, now=None):
-    return not check or (now or time.time()) - check['at'] > STALE_DAYS * DAY
+    """True when the person has to look: never checked, or too long ago."""
+    return not check or not check['result'] or (now or time.time()) - check['at'] > STALE_DAYS * DAY
+
+
+def is_late(check, now=None):
+    """True when a submitted request has had no confirmation for a while."""
+    return bool(check) and check['result'] == 'submitted' and (now or time.time()) - check['at'] > REPLY_DAYS * DAY
+
+
+def may_record(check, result):
+    """Why this result does not fit, or ''. A confirmation needs a request to confirm."""
+    if not isinstance(result, str) or result and result not in RESULTS:
+        return 'unknown result'
+    if result == 'confirmed' and (not check or check['result'] not in ('submitted', 'confirmed')):
+        return 'Record first that you submitted the request.'
+    return ''
 
 
 def checklist(profile, rows, checks, now=None):
-    """The 15 sites for this person, with their own checks. The number done leaves out checks that are too old."""
+    """The 15 sites for this person, with their own checks. A check that is too old is not counted."""
     by_key = {row['key']: row for row in rows}
     sites = []
     for number, site in enumerate(SITES, 1):
         check = checks.get(site['id'])
+        result = check['result'] if check else ''
         sites.append({
-            **{field: site[field] for field in ('id', 'name', 'covers', 'url', 'expect', 'seen', 'saw')},
-            'number': number, 'left_out': leaves_out(site, profile), 'due': is_due(check, now),
-            'result': check['result'] if check else '', 'label': RESULTS[check['result']] if check else '',
-            'at': check['at'] if check else 0, 'note': (check or {}).get('note') or '',
+            **{field: site[field] for field in ('id', 'name', 'covers', 'url', 'expect')},
+            'number': number, 'left_out': leaves_out(site, profile), 'due': is_due(check, now), 'late': is_late(check, now),
+            'result': result, 'label': RESULTS.get(result, ''), 'at': check['at'] if result else 0,
+            'submitted_at': (check or {}).get('submitted_at') or 0, 'note': (check or {}).get('note') or '',
+            'test': {'date': TESTED, 'url': site['url'], 'category': site['reached'], 'reached': REACHED[site['reached']], 'saw': site['saw'],
+                     'record': f"{RECORD}#{site['id']}"},
             'brokers': [{'key': key, 'name': by_key[key]['name'], 'status': by_key[key]['status'], 'status_label': by_key[key]['status_label']}
                         for key in site['brokers'] if key in by_key]})
-    return {'sites': sites, 'total': len(sites), 'done': sum(not site['due'] for site in sites), 'seen_on': SEEN, 'stale_days': STALE_DAYS,
-            'region': (profile or {}).get('region') or ''}
+    count = lambda *results: sum(site['result'] in results for site in sites)
+    return {'sites': sites, 'total': len(sites), 'checked': sum(not site['due'] for site in sites), 'waiting': count('submitted'),
+            'confirmed': count('confirmed'), 'late': sum(site['late'] for site in sites), 'stale_days': STALE_DAYS, 'reply_days': REPLY_DAYS,
+            'note_limit': NOTE_LIMIT, 'region': (profile or {}).get('region') or ''}

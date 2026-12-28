@@ -192,7 +192,7 @@ def overview():
         'attention': steps.attention(rows),
         'done': store.events(5, FINISHED),
         'upcoming': steps.upcoming(rows, bool(kpis['scanned']), SCAN['running'], bool(((profile or {}).get('city') or '').strip()),
-                                   (first['done'], first['total'])) if profile else steps.upcoming([]),
+                                   (first['checked'], first['total'], first['late'])) if profile else steps.upcoming([]),
         'pipeline': [
             {'key': 'verified', 'label': 'Verified gone', 'count': counts['verified']},
             {'key': 'claimed', 'label': 'Broker says removed', 'count': counts['claimed']},
@@ -676,16 +676,24 @@ class Handler(BaseHTTPRequestHandler):
                 done = engine.skip_broker(body.get('text', ''), bool(body.get('undo')))
                 return self._json(done)
             if path == '/api/first':
-                site, result = first_batch.BY_ID.get(body.get('site')), body.get('result') or ''
+                site, result, note = first_batch.BY_ID.get(body.get('site')), body.get('result'), body.get('note')
                 if not site:
                     return self._json({'error': 'unknown site'}, 404)
-                if result and result not in first_batch.RESULTS:
-                    return self._json({'error': 'unknown result'}, 400)
+                if note is not None and (not isinstance(note, str) or len(note) > first_batch.NOTE_LIMIT):
+                    return self._json({'error': f'A note can have up to {first_batch.NOTE_LIMIT} characters.'}, 400)
+                if result is None:                      # only the note
+                    store.set_site_note(site['id'], note or '')
+                    return self._json({'ok': True})
+                problem = first_batch.may_record(store.site_checks().get(site['id']), result)
+                if problem:
+                    return self._json({'error': problem}, 400)
                 if result == 'submitted' and body.get('confirmed') is not True:
                     return self._json({'error': 'Confirm that you submitted the request yourself.'}, 400)
-                store.set_site_check(site['id'], result, str(body.get('note') or '')[:500])
-                said = {'works': f"You checked {site['name']}: the page works", 'submitted': f"You submitted a request to {site['name']} on their site",
-                        'refuses': f"{site['name']} refuses your state", 'broken': f"You checked {site['name']}: the page is broken", '': f"You cleared your check of {site['name']}"}
+                store.set_site_check(site['id'], result, note)
+                name = site['name']
+                said = {'works': f"You checked {name}: page and form are accessible", 'submitted': f"You submitted a request to {name} on their site",
+                        'confirmed': f"{name} confirmed your request", 'refuses': f"{name} does not accept your state",
+                        'broken': f"You checked {name}: page or form is unavailable", '': f"You cleared your check of {name}"}
                 store.add_event('site' if result else 'note', said[result])
                 return self._json({'ok': True})
             if path == '/api/verdict':

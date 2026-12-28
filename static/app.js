@@ -8,6 +8,7 @@ const STATE = {
   filters: { q: '', status: '', type: '', group: '', page: 1 },
   dir: { q: '', type: '', page: 1 },
   history: { page: 1 },
+  siteNotes: {},        // notes on the first 15 sites that are typed but not saved
   scan: null,
   optery: null,
   people: [],
@@ -122,6 +123,7 @@ async function saveProfile() {
   const isNew = STATE.newPerson;
   const data = await api(isNew ? '/api/person' : '/api/profile', body);
   closeModal();
+  if (isNew) STATE.siteNotes = {};
   STATE.newPerson = false;
   await reload();                    // first, so that the message counts the new list
   const sites = `Broker list ready: ${STATE.overview.kpis.sites} sites.`;
@@ -298,34 +300,44 @@ function pagesHtml(act, page, total, size) {
     : all.map(n => `<button class="btn small" data-act="${act}" data-page="${n}" ${n === page ? 'aria-current="page"' : ''}>${n}</button>`).join('')}</nav>`;
 }
 
-/* The first 15 sites. The page is opened by the person, in their own browser. */
+/* The first 15 sites. The person opens each page, in their own browser. */
 async function viewFirst() {
   const d = await api('/api/first');
-  const next = d.sites.find(s => s.due);
+  const next = d.sites.find(s => s.due) || d.sites.find(s => s.late);
+  const day = text => fmtDate(new Date(text + 'T12:00').getTime() / 1000);
   const card = s => {
     const mark = 'site:' + s.id;
     const main = next && s.id === next.id && !STATE.opened.has(mark);
-    const choice = (result, text) => `<button class="btn small ${s.result === result ? 'chosen' : ''}" data-act="site-result" data-site="${esc(s.id)}" data-name="${esc(s.name)}" data-result="${result}" ${s.result === result ? 'aria-pressed="true"' : ''}>${text}</button>`;
+    const note = STATE.siteNotes[s.id] === undefined ? s.note : STATE.siteNotes[s.id];     // what you typed survives a redraw
+    const choice = (result, text) => `<button class="btn small ${s.result === result ? 'chosen' : ''}" data-act="site-result" data-site="${esc(s.id)}" data-name="${esc(s.name)}" data-result="${result}" aria-pressed="${s.result === result}">${text}</button>`;
+    const asked = s.result === 'submitted' || s.result === 'confirmed';
     return `<li class="card site" id="site-${esc(s.id)}">
       <div class="spread"><h2>${s.number}. ${esc(s.name)}</h2>
-        ${s.result ? `<span class="pill ${{ works: 'claimed', submitted: 'verified' }[s.result] || 'refused'}">${esc(s.label)}, ${esc(fmtDate(s.at))}</span>` : '<span class="pill new">Not checked by you</span>'}</div>
+        ${s.result ? `<span class="pill ${{ works: 'new', submitted: 'draft', confirmed: 'claimed' }[s.result] || 'refused'}">${esc(s.label)}</span>` : '<span class="pill new">Not checked by you</span>'}</div>
+      ${s.result ? `<p class="muted">${asked ? `Submitted ${esc(fmtDate(s.submitted_at))}. ` : ''}${s.result === 'submitted' ? '' : `Your check: ${esc(fmtDate(s.at))}.`}</p>` : ''}
       ${s.covers ? `<p class="muted">Also: ${esc(s.covers)}</p>` : ''}
       ${s.left_out ? `<p class="warn"><b>${esc(d.region)} was not in their list of states.</b> Look once in case that changed. Never choose a state you do not live in.</p>` : ''}
+      ${s.late ? `<p class="warn">No confirmation for more than ${d.reply_days} days. Check your mail and spam folder, then submit again if you need to.</p>` : ''}
       ${s.result && s.due ? `<p class="warn">Your check is more than ${d.stale_days} days old. Look again.</p>` : ''}
+      ${s.result === 'confirmed' ? '<p class="warn">This is their word. Search for your listing, and record what you see on the broker below, if one is shown.</p>' : ''}
       <p>${esc(s.expect)}</p>
-      <p class="muted seen">Test by the project on ${esc(d.seen_on)}, with no name entered: ${esc(s.saw)}</p>
-      <div class="row"><a class="btn ${main ? 'primary' : ''}" target="_blank" rel="noopener noreferrer" href="${esc(s.url)}" data-opened="${esc(mark)}">Open the page</a></div>
-      <div class="section-title">What did you find?</div>
-      <div class="row">${choice('works', 'It works')}${choice('submitted', 'I submitted my request')}${choice('refuses', 'It refuses my state')}${choice('broken', 'It is broken')}
+      <div class="row"><a class="btn ${main ? 'primary' : ''}" target="_blank" rel="noopener noreferrer" href="${esc(s.url)}" data-opened="${esc(mark)}">Open the ${esc(s.name)} page</a></div>
+      <div class="section-title">What happened when you checked?</div>
+      <div class="row">${choice('works', 'Page and form are accessible')}${choice('submitted', 'I submitted my request')}${asked ? choice('confirmed', 'They confirmed it') : ''}${choice('refuses', 'My state is not accepted')}${choice('broken', 'Page or form is unavailable')}
         ${s.result ? `<button class="btn small ghost" data-act="site-result" data-site="${esc(s.id)}" data-result="">Clear</button>` : ''}</div>
+      <label class="field" style="margin-top:14px">Note (optional)
+        <textarea rows="2" maxlength="${d.note_limit}" data-note="${esc(s.id)}" placeholder="For example: they asked for more identification">${esc(note)}</textarea></label>
+      <button class="btn small ghost" data-act="site-note" data-site="${esc(s.id)}">Save note</button>
       ${s.brokers.length ? `<div class="section-title">On your broker list</div>
       <div class="row">${s.brokers.map(b => `<button class="btn small" data-act="open-broker" data-key="${esc(b.key)}">${esc(b.name)} ${pill(b.status, b.status_label)}</button>`).join('')}</div>` : ''}
+      <p class="muted seen"><b>Project test, ${esc(day(s.test.date))}, nothing entered.</b> ${esc(s.test.reached)} ${esc(s.test.saw)}<br>Tested: ${esc(s.test.url)}. Record: ${esc(s.test.record)}</p>
     </li>`;
   };
   return `<div class="page-head"><h1>First 15 sites</h1>
     <p>Strangers are most likely to find you on these. Open each page, follow its steps, and record what happened. The app never fills in or submits anything.</p></div>
-  <div class="card" style="margin-bottom:14px"><div class="spread"><b>${d.done} of ${d.total} done</b><span class="muted">A check counts for ${d.stale_days} days</span></div>
-    <div class="progress" style="margin-top:8px"><div style="width:${100 * d.done / d.total}%"></div></div></div>
+  <div class="card" style="margin-bottom:14px"><div class="spread"><b>${d.checked} of ${d.total} checked</b><span class="muted">${d.waiting} waiting for confirmation, ${d.confirmed} confirmed by the site</span></div>
+    <div class="progress" style="margin-top:8px"><div style="width:${100 * d.checked / d.total}%"></div></div>
+    <p class="muted" style="margin:10px 0 0">A check counts for ${d.stale_days} days. None of these results means that your listing is gone.</p></div>
   <p class="muted">A request you submit on one of these pages is counted here, not under "Requests sent". Before you give a site more than your listing already shows, ask whether it is worth it.</p>
   <ol class="sites">${d.sites.map(card).join('')}</ol>`;
 }
@@ -947,6 +959,7 @@ async function act(name, node, ev) {
     if (name === 'new-person') return openProfile('new');
     if (name === 'person-switch') {
       await api('/api/person/switch', { slug: node.value });
+      STATE.siteNotes = {};              // an unsaved note belongs to the person before
       toast('Switched person.');
       return reload();
     }
@@ -962,10 +975,20 @@ async function act(name, node, ev) {
     if (name === 'first-sites') { location.hash = '#/first'; return; }
     if (name === 'site-result') {
       const { site, result } = node.dataset;
-      if (result === 'submitted' && !confirm(`Did you submit a request to ${node.dataset.name} yourself, on their website?\n\nOpening the page does not count. Choose OK only if you finished their steps.`)) return;
-      await api('/api/first', { site, result, confirmed: result === 'submitted' });
-      toast(result ? 'Saved with today\'s date.' : 'Your check was cleared.');
-      return reload();
+      if (result === 'submitted' && !confirm(`Did you submit a request to ${node.dataset.name} yourself, on their website?\n\nOpening the page or filling in the form does not count. Choose OK only if you pressed submit.`)) return;
+      await api('/api/first', { site, result, confirmed: result === 'submitted', note: $(`[data-note="${site}"]`).value });
+      delete STATE.siteNotes[site];
+      toast(result ? 'Saved with today\'s date.' : 'Your check was cleared. Your note stays.');
+      await reload();
+      const same = $(`#site-${site} [data-result="${result}"]`);
+      if (same) same.focus();
+      return;
+    }
+    if (name === 'site-note') {
+      const { site } = node.dataset;
+      await api('/api/first', { site, note: $(`[data-note="${site}"]`).value });
+      delete STATE.siteNotes[site];
+      return toast('Note saved.');
     }
     if (name === 'history-page') { STATE.history.page = +node.dataset.page; await render(); return scrollTo(0, 0); }
     if (name === 'show-list') {
@@ -1148,6 +1171,10 @@ document.addEventListener('change', (ev) => {
     button.disabled = !ticked;
     button.textContent = `Mark ${ticked} ticked letter${ticked === 1 ? '' : 's'} as sent`;
   }
+});
+
+document.addEventListener('input', (ev) => {
+  if (ev.target.dataset.note) STATE.siteNotes[ev.target.dataset.note] = ev.target.value;
 });
 
 document.addEventListener('submit', (ev) => {

@@ -171,12 +171,12 @@ def waiting(row):
     return row['status'] == 'in_progress' and not row['step']['group']
 
 
-def upcoming(rows, scanned=True, scanning=False, city=True, first=(15, 15)):
+def upcoming(rows, scanned=True, scanning=False, city=True, first=(15, 15, 0)):
     """What comes next without anybody pushing: replies by date, then new work to start."""
     replies = sorted((r for r in rows if waiting(r)), key=lambda r: (not r['due_at'], r['due_at'], r['name'].lower()))
     ready = sum(1 for r in rows if r['step']['group'] == 'ready')
-    done, sites = first
-    counts = {'first': sites - done,
+    done, sites, late = first
+    counts = {'first': sites - done + late,
               'scan': 0 if scanned or scanning else sum(1 for r in rows if r['search_url'] and r['status'] == 'new'),
               'batch': sum(1 for r in rows if r['status'] == 'new' and r['type'] == 'people-search' and r['email'])}
     buttons = {'first': ('first-sites', 'Continue' if done else 'Start'),
@@ -188,7 +188,9 @@ def upcoming(rows, scanned=True, scanning=False, city=True, first=(15, 15)):
             continue
         act, button = buttons[key]
         if key == 'first':
-            why = f'{done} of {sites} done. Strangers are most likely to find you on these. You open each page yourself.'
+            why = f'{done} of {sites} checked. Strangers are most likely to find you on these. You open each page yourself.'
+            if late:
+                why += f' {late} submitted, with no confirmation yet: check your mail.'
         if key == 'scan' and not city:
             act, button = 'add-city', 'Add your city'
             why = 'The scan needs your city. Without it, most search pages find nothing, which can look like good news.'

@@ -84,7 +84,7 @@ when you no longer need them: they hold the same personal history.
 | `vendor/fuck_data_brokers/` | Unmodified upstream engine, LICENSE kept (commit in `vendor/UPSTREAM.md`) |
 | `first_batch.py` | The first 15 sites, and which ones leave out your state |
 | `steps.py` | The next step for every broker, and the dashboard's answers |
-| `docs/` | The master plan and the design of the dashboard |
+| `docs/` | The master plan, the design of the dashboard and the test record of the first 15 sites |
 | `tests/` | Tests for the safety rules; `OPTOUT_HQ_DATA` points them at a temporary folder |
 | `data_sources/` | Captured third-party lists (EasyOptOuts sites, Optery directory) |
 | `data/` | Runtime: `fdb_home/` engine state, `app.db`, `shots/` |
