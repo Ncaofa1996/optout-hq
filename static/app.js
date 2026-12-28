@@ -193,8 +193,7 @@ function viewDashboard() {
     </div>`;
   }
   const k = o.kpis;
-  const handled = k.verified + k.claimed + k.no_record + k.in_progress + k.drafts;
-  const pct = Math.min(100, 100 * handled / Math.max(1, k.sites));
+  const pct = Math.min(100, 100 * k.requested / Math.max(1, k.sites));
   const scan = STATE.scan || {};
   const scanRunning = scan.running;
   const pctScan = scan.total ? Math.round(100 * scan.done / scan.total) : 0;
@@ -239,7 +238,7 @@ function viewDashboard() {
     <div class="card">
       <div class="spread" style="margin-bottom:4px">
         <h3 style="margin:0;font-size:15px">Removal pipeline</h3>
-        <span class="muted">${handled} of ${k.sites} sites handled</span>
+        <span class="muted">${k.requested} of ${k.sites} sites asked</span>
       </div>
       <div class="pipe-track" style="margin:12px 0 18px"><div class="pipe-fill verified" style="width:${pct.toFixed(1)}%"></div></div>
       ${pipelineHtml(o.pipeline)}
@@ -298,7 +297,7 @@ async function viewExposure() {
         <figure><img class="shot" src="/shots/${esc(p.after.photo)}" alt="after"><figcaption>After${p.after.note ? ' &middot; ' + esc(p.after.note) : ''}</figcaption></figure>
       </div>
     </div>`).join('');
-  const statuses = ['', 'review', 'exposed', 'still_listed', 'clear', 'draft', 'form_ready', 'in_progress', 'claimed', 'verified', 'no_record', 'reappeared', 'refused', 'bounced', 'id_wall', 'skipped', 'new'];
+  const statuses = ['', 'review', 'exposed', 'still_listed', 'clear', 'draft', 'form_ready', 'in_progress', 'claimed', 'opted_out', 'verified', 'no_record', 'reappeared', 'refused', 'bounced', 'id_wall', 'skipped', 'new'];
   const types = (o.types || []).map(t => t.type);
   const rows = data.rows.map(r => `
     <tr class="clickable" data-key="${esc(r.key)}">

@@ -140,6 +140,27 @@ def refresh_drafts():
         return len(done)
 
 
+def check_profile(name, email, city, region, country, place, email2=''):
+    """Refuse details the engine would refuse, before anything is saved."""
+    trial = {'profile': None, 'brokers': {}, 'requests': {}}
+    _call(person.set_profile, trial, name, email, city, region, country, place, email2 or '')
+
+
+def create_person(name, email, city='', region='', country='', place='', email2=''):
+    """Add a person and set up their folder, or leave everything as it was."""
+    country = country or 'United States'
+    place = resolve_place(place, region, country)
+    details = (name, email, city, region, country, place, email2)
+    check_profile(*details)
+    before = people.active()
+    slug = people.add(*details)
+    try:
+        return slug, set_profile(*details)
+    except Exception:
+        people.forget(slug, before)
+        raise
+
+
 def set_profile(name, email, city, region, country, place, email2=''):
     place = resolve_place(place, region, country)
     with _home(write=True):
@@ -148,7 +169,9 @@ def set_profile(name, email, city, region, country, place, email2=''):
         _ensure_brokers(state)
         tracker.redraft(state)      # letters not sent yet carry the new details and law
         storage.save(state)
-        return state['profile']
+        saved = state['profile']
+        people.update(people.active(), **{k: saved.get(k, '') for k in ('name', 'email', 'city', 'region', 'country', 'place', 'email2')})
+        return saved
 
 
 # --- consent ---------------------------------------------------------------

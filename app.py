@@ -49,13 +49,14 @@ STATUS_META = {
     'still_listed': {'label': 'Still listed', 'tone': 'danger'},
     'no_record': {'label': 'No record held', 'tone': 'good'},
     'reappeared': {'label': 'Reappeared', 'tone': 'danger'},
+    'opted_out': {'label': 'Opt-out only, deletion unconfirmed', 'tone': 'warn'},
     'refused': {'label': 'Refused', 'tone': 'danger'},
     'bounced': {'label': 'Email bounced', 'tone': 'danger'},
     'id_wall': {'label': 'ID demanded', 'tone': 'danger'},
     'skipped': {'label': 'Skipped', 'tone': 'muted'},
 }
 
-IN_PROGRESS_STATES = ('sent', 'acknowledged', 'answered', 'answer_waiting', 'suppressed',
+IN_PROGRESS_STATES = ('sent', 'acknowledged', 'answered', 'answer_waiting',
                       'form_blocked', 'form_followup')
 WAITING_STATES = ('sent', 'acknowledged', 'answered')
 VERDICTS = ('found', 'clear', 'reappeared')
@@ -70,9 +71,9 @@ def derive_status(req, extra):
         state = req['state']
         # what a person saw after the request went out outranks what the broker said
         looked = extra.get('verdict_by') == 'person' and (extra.get('verdict_at') or 0) >= (req['sent_at'] or 0) > 0
-        if looked and verdict == 'found' and state in ('done', 'no_record'):
+        if looked and verdict == 'found' and state in ('done', 'no_record', 'suppressed'):
             return 'still_listed'
-        if looked and verdict == 'clear' and state == 'done':
+        if looked and verdict == 'clear' and state in ('done', 'suppressed'):
             return 'verified'
         if state == 'draft':
             return 'form_ready' if req['form'] else 'draft'
@@ -82,6 +83,8 @@ def derive_status(req, extra):
             return 'claimed'
         if state == 'no_record':
             return 'no_record'
+        if state == 'suppressed':
+            return 'opted_out'
         if state in ('refused', 'bounced', 'id_wall'):
             return state
     if verdict == 'found':
@@ -146,6 +149,8 @@ def overview():
         'claimed': counts['claimed'],
         'verified': counts['verified'],
         'review': counts['review'],
+        'opted_out': counts['opted_out'],
+        'requested': sum(1 for r in rows if r['sent_at']),
         'no_record': counts['no_record'],
         'in_progress': counts['in_progress'],
         'drafts': counts['draft'] + counts['form_ready'],
@@ -157,8 +162,8 @@ def overview():
         'with_email': sum(1 for r in rows if r['email']),
     }
     total_active = kpis['in_progress'] + kpis['drafts']
-    handled = kpis['claimed'] + kpis['verified'] + kpis['no_record'] + kpis['in_progress'] + kpis['drafts']
-    kpis['coverage'] = round(100 * handled / max(1, kpis['sites']), 1) if kpis['sites'] else 0
+    # a draft has not asked anyone for anything, so it is not progress
+    kpis['coverage'] = round(100 * kpis['requested'] / max(1, kpis['sites']), 1) if kpis['sites'] else 0
     types = Counter(r['type'] for r in rows)
     removed_by_type = Counter(r['type'] for r in rows if r['status'] in ('verified', 'claimed', 'no_record'))
     return {
@@ -169,6 +174,7 @@ def overview():
         'pipeline': [
             {'key': 'verified', 'label': 'Verified gone', 'count': counts['verified']},
             {'key': 'claimed', 'label': 'Broker says removed', 'count': counts['claimed']},
+            {'key': 'opted_out', 'label': 'Opt-out only', 'count': counts['opted_out']},
             {'key': 'no_record', 'label': 'No record', 'count': counts['no_record']},
             {'key': 'in_progress', 'label': 'In progress', 'count': counts['in_progress']},
             {'key': 'drafts', 'label': 'Drafts & forms', 'count': kpis['drafts']},
@@ -197,7 +203,7 @@ def filtered_rows(params):
     if status:
         rows = [r for r in rows if r['status'] == status]
     order = {'exposed': 0, 'still_listed': 0, 'reappeared': 1, 'review': 1, 'draft': 2, 'form_ready': 3,
-             'in_progress': 4, 'claimed': 5, 'verified': 5, 'no_record': 6, 'refused': 7, 'bounced': 8, 'id_wall': 9, 'clear': 10, 'new': 11, 'skipped': 12}
+             'in_progress': 4, 'claimed': 5, 'opted_out': 5, 'verified': 5, 'no_record': 6, 'refused': 7, 'bounced': 8, 'id_wall': 9, 'clear': 10, 'new': 11, 'skipped': 12}
     rows.sort(key=lambda r: (order.get(r['status'], 99), r['name'].lower()))
     page = max(1, int(params.get('page', ['1'])[0] or 1))
     size = min(100, max(1, int(params.get('size', ['50'])[0] or 50)))
@@ -256,7 +262,7 @@ def _scan(targets, profile):
                     with SCAN_LOCK:
                         SCAN['found'] += 1
             if cap.get('ok'):
-                store.add_snapshot(row['key'], 'before', str(path), url=url, ref=row['ref'], note=why)
+                store.add_snapshot(row['key'], 'blocked' if blocked else 'before', str(path), url=url, ref=row['ref'], note=why)
             store.set_suggestion(row['key'], seen, why)
             store.add_event('scan', f"{row['name']}: {why}, needs your review", broker=row['key'], ref=row['ref'])
             with SCAN_LOCK:
@@ -267,6 +273,13 @@ def _scan(targets, profile):
         with SCAN_LOCK:
             SCAN['running'] = False
             SCAN['current'] = ''
+
+
+def broker_sites(row):
+    """The host names on a broker's own record: the only ones its screenshots may come from."""
+    text = ' '.join(row.get(field) or '' for field in ('website', 'rights_url', 'search_url'))
+    found = {host_name(re.sub(r'^https?://', '', part, flags=re.I).split('/')[0]) for part in re.split(r'[;,\s]+', text)}
+    return {re.sub(r'^www\.', '', host) for host in found if '.' in host}
 
 
 def scan_start(limit=10):
@@ -312,7 +325,7 @@ def report_html():
     when = time.strftime('%Y-%m-%d %H:%M')
     def cell(text):
         return f'<td>{html.escape(str(text))}</td>'
-    tracked = [r for r in rows if r['status'] in ('claimed', 'verified', 'still_listed', 'no_record', 'in_progress', 'draft', 'form_ready',
+    tracked = [r for r in rows if r['status'] in ('claimed', 'verified', 'opted_out', 'still_listed', 'no_record', 'in_progress', 'draft', 'form_ready',
                                                   'refused', 'bounced', 'id_wall', 'exposed', 'reappeared')]
     tracked.sort(key=lambda r: r['name'].lower())
     lines = []
@@ -347,7 +360,7 @@ def report_html():
     td{border-bottom:1px solid #f1f5f9;padding:8px;vertical-align:top}
     .pill{padding:2px 8px;border-radius:999px;font-size:11px;white-space:nowrap;background:#e2e8f0}
     .pill.verified,.pill.no_record{background:#dcfce7;color:#166534}.pill.exposed,.pill.reappeared,.pill.still_listed{background:#fee2e2;color:#991b1b}
-    .pill.in_progress,.pill.claimed{background:#dbeafe;color:#1e40af}.pill.draft,.pill.form_ready{background:#fef3c7;color:#92400e}
+    .pill.in_progress,.pill.claimed{background:#dbeafe;color:#1e40af}.pill.draft,.pill.form_ready,.pill.opted_out{background:#fef3c7;color:#92400e}
     @media print{body{margin:12mm}}
     .pair{margin-bottom:22px;page-break-inside:avoid} .pair h3{font-size:15px;margin:0 0 8px}
     .imgs{display:flex;gap:12px} figure{margin:0;flex:1}
@@ -362,6 +375,7 @@ def report_html():
 <div class="kpi"><b>{len(rows)}</b><span>Sites tracked</span></div>
 <div class="kpi"><b>{count['verified']}</b><span>Verified gone</span></div>
 <div class="kpi"><b>{count['claimed']}</b><span>Broker says removed</span></div>
+<div class="kpi"><b>{count['opted_out']}</b><span>Opt-out only</span></div>
 <div class="kpi"><b>{count['no_record']}</b><span>No record</span></div>
 <div class="kpi"><b>{count['in_progress'] + count['draft'] + count['form_ready']}</b><span>In progress</span></div>
 <div class="kpi"><b>{count['exposed'] + count['reappeared'] + count['still_listed']}</b><span>Exposed</span></div>
@@ -549,12 +563,9 @@ class Handler(BaseHTTPRequestHandler):
         path, body = parsed.path, self._body()
         try:
             if path == '/api/person':
-                country = body.get('country') or 'United States'
-                place = engine.resolve_place(body.get('place'), body.get('region'), country)
-                slug = people.add(body.get('name', ''), body.get('email', ''), body.get('city', ''),
-                                  body.get('region', ''), country, place, body.get('email2', ''))
-                profile = engine.set_profile(body.get('name', ''), body.get('email', ''), body.get('city', ''),
-                                             body.get('region', ''), country, place, body.get('email2', ''))
+                slug, profile = engine.create_person(
+                    body.get('name', ''), body.get('email', ''), body.get('city', ''), body.get('region', ''),
+                    body.get('country', ''), body.get('place', ''), body.get('email2', ''))
                 store.add_event('profile', f"Profile created for {profile.get('name')}")
                 return self._json({'slug': slug, 'profile': profile})
             if path == '/api/person/switch':
@@ -622,15 +633,20 @@ class Handler(BaseHTTPRequestHandler):
                     url = 'https://' + url
                 if not url:
                     return self._json({'error': 'no page URL for this broker'}, 400)
+                refused = shots.refusal(url, broker_sites(row))
+                if refused:
+                    return self._json({'error': refused}, 400)
                 path = _shots_dir() / f"{key}-{time.strftime('%Y%m%d-%H%M%S')}.png"
                 cap = shots.capture(url, path)
                 if not cap.get('ok'):
                     return self._json({'error': cap.get('error', 'capture failed')}, 502)
-                store.add_snapshot(key, body.get('kind', 'proof'), str(path), url=url, ref=row['ref'])
-                # say whether the page was really readable: an "after" shot of a
-                # Cloudflare wall proves nothing, so flag it instead of hiding it
+                # a picture of a Cloudflare wall proves nothing: it is kept, but as
+                # "blocked", so it can never become half of a before/after pair
                 page = shots.page_text(url)
                 blocked = bool(page.get('blocked') or not page.get('ok'))
+                kind = body.get('kind') if body.get('kind') in ('before', 'after') else 'proof'
+                store.add_snapshot(key, 'blocked' if blocked else kind, str(path), url=url, ref=row['ref'],
+                                   note='page blocked or unreadable' if blocked else None)
                 if blocked:
                     store.add_event('shot', f"Screenshot saved for {row['name']} (page blocked or unreadable)", broker=key, ref=row['ref'])
                 else:
@@ -695,6 +711,7 @@ def main():
                         help='also answer to this host name, for example a private Tailscale name (repeatable)')
     args = parser.parse_args()
     ALLOWED_HOSTS.update(name.lower() for name in args.allow_host)
+    people.protect()
     for person in people.list_people():
         with people.acting_as(person['slug']):
             engine.refresh_drafts()     # letters written before a wording fix are corrected before they go

@@ -3,6 +3,7 @@ snapshots and scan runs. The engine's own request history stays in
 data/fdb_home/state.json and is never duplicated here."""
 
 import contextlib
+import datetime
 import sqlite3
 import threading
 import time
@@ -52,6 +53,7 @@ CREATE TABLE IF NOT EXISTS scans (
 # Columns added since the first version. Older databases get them on opening.
 ADDED = {'verdict_by': 'TEXT', 'suggestion': 'TEXT', 'suggestion_at': 'REAL', 'suggestion_why': 'TEXT'}
 SCAN_NOTE = 'auto scan: '
+VERSION = 2      # raise this, and add a step to _upgrade, whenever saved data changes shape
 
 
 def _db_path():
@@ -64,14 +66,31 @@ def _connect():
     db.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(db, timeout=10)
     conn.row_factory = sqlite3.Row
-    conn.executescript(SCHEMA)
-    have = {r['name'] for r in conn.execute('PRAGMA table_info(extras)')}
-    if 'verdict_by' not in have:
-        _upgrade(conn, have)
+    if conn.execute('PRAGMA user_version').fetchone()[0] < VERSION:
+        _upgrade(conn, db)
     return conn
 
 
-def _upgrade(conn, have):
+def _upgrade(conn, db):
+    """Bring a database up to date, after saving a copy of an existing one beside it."""
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'extras'").fetchone():
+        copy = db.with_name(f'{db.stem}.before-upgrade-{time.strftime("%Y%m%d-%H%M%S")}.db')
+        with contextlib.closing(sqlite3.connect(copy)) as target:
+            conn.backup(target)
+    conn.executescript(SCHEMA)
+    have = {r['name'] for r in conn.execute('PRAGMA table_info(extras)')}
+    if 'verdict_by' not in have:
+        _verdicts_with_authors(conn, have)
+    with conn:
+        # pictures of a block page were once saved as proof
+        conn.execute("UPDATE snapshots SET kind = 'blocked' WHERE note IN ('blocked or unreadable', 'page blocked or unreadable')")
+        conn.execute("UPDATE snapshots SET kind = 'blocked' WHERE EXISTS (SELECT 1 FROM events e WHERE e.kind = 'shot' "
+                     "AND e.broker = snapshots.broker AND e.message LIKE '%(page blocked or unreadable)' "
+                     "AND e.ts BETWEEN snapshots.ts AND snapshots.ts + 60)")
+        conn.execute(f'PRAGMA user_version = {VERSION}')
+
+
+def _verdicts_with_authors(conn, have):
     """The first version let the scan write verdicts, with no record of who decided.
     Its guesses become suggestions. A verdict a person set is kept: the app logged
     a 'verdict' event at the same moment, even when the scan's note stayed behind."""
@@ -122,18 +141,14 @@ def events(limit=25):
 
 
 def activity(days=30):
-    since = time.time() - days * 86400
+    """Events per day, oldest first, ending today. Days are this computer's own."""
+    today = datetime.date.fromtimestamp(time.time())
+    wanted = [(today - datetime.timedelta(days=back)).isoformat() for back in range(days - 1, -1, -1)]
     with LOCK, _open() as conn:
-        rows = conn.execute('SELECT CAST(strftime("%s", ts, "unixepoch", "localtime", "start of day") AS REAL) AS day, COUNT(*) AS n '
-                            'FROM events WHERE ts >= ? GROUP BY 1 ORDER BY 1', (since,)).fetchall()
-        out = {}
-        for r in rows:
-            out[int(r['day'] // 86400)] = r['n']
-        days_list = []
-        for i in range(days - 1, -1, -1):
-            day = int((time.time() - i * 86400) // 86400)
-            days_list.append({'day': day, 'count': out.get(day, 0)})
-        return days_list
+        counts = {r['day']: r['n'] for r in conn.execute(
+            "SELECT date(ts, 'unixepoch', 'localtime') AS day, COUNT(*) AS n FROM events WHERE ts >= ? GROUP BY 1",
+            (time.time() - (days + 1) * 86400,))}
+    return [{'day': day, 'count': counts.get(day, 0)} for day in wanted]
 
 
 def extras():

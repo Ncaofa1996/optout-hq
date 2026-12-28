@@ -13,7 +13,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 SOURCE = ROOT / 'data_sources' / 'easyoptouts_domains.json'
-_CACHE = {'data': None}
 
 
 def _reg(host):
@@ -39,8 +38,6 @@ def broker_domains(broker):
 
 
 def compare(catalogue):
-    if _CACHE['data'] is not None:
-        return _CACHE['data']
     try:
         listed = json.loads(SOURCE.read_text(encoding='utf-8'))
     except OSError:
@@ -67,12 +64,10 @@ def compare(catalogue):
         'our_extra_domains': len(our_domains - set(listed)),
         'source': 'easyoptouts.com/sites, captured 2026-12-26',
     }
-    _CACHE['data'] = result
     return result
 
 
 OPTERY_SOURCE = ROOT / 'data_sources' / 'optery_directory.json'
-_OPTERY_CACHE = {'data': None}
 
 
 def _norm(name):
@@ -85,8 +80,6 @@ def compare_optery(catalogue):
     """Name-based match against Optery's public directory (optery.com/data-brokers).
     Names, not domains, so this is approximate: a match means the two lists
     describe the same company, not that the same record is covered."""
-    if _OPTERY_CACHE['data'] is not None:
-        return _OPTERY_CACHE['data']
     try:
         listed = json.loads(OPTERY_SOURCE.read_text(encoding='utf-8'))
     except OSError:
@@ -129,18 +122,14 @@ def compare_optery(catalogue):
         'source': 'optery.com/data-brokers, captured 2026-12-26 (public directory, 954 profiles)',
         'method': 'name match, approximate',
     }
-    _OPTERY_CACHE['data'] = result
     return result
 
 
 DELETEME_SOURCE = ROOT / 'data_sources' / 'deleteme_domains.json'
-_DELETEME_CACHE = {'data': None}
 
 
 def compare_deleteme(catalogue):
     """DeleteMe publishes its list as domains (joindeleteme.com/sites-we-remove-from)."""
-    if _DELETEME_CACHE['data'] is not None:
-        return _DELETEME_CACHE['data']
     try:
         listed = json.loads(DELETEME_SOURCE.read_text(encoding='utf-8'))
     except OSError:
@@ -173,5 +162,4 @@ def compare_deleteme(catalogue):
         'incogni': {'claimed_brokers': 420, 'list_published': False,
                     'note': 'incogni.com claims 420+ data brokers; no public list to compare against'},
     }
-    _DELETEME_CACHE['data'] = result
     return result

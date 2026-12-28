@@ -111,12 +111,9 @@ def t_people(_args):
 
 
 def t_person(args):
-    country = args.get('country') or 'United States'
-    place = engine.resolve_place(args.get('place'), args.get('region'), country)
-    slug = people.add(args.get('name', ''), args.get('email', ''), args.get('city', ''),
-                      args.get('region', ''), country, place, args.get('email2', ''))
-    profile = engine.set_profile(args.get('name', ''), args.get('email', ''), args.get('city', ''),
-                                 args.get('region', ''), country, place, args.get('email2', ''))
+    slug, profile = engine.create_person(
+        args.get('name', ''), args.get('email', ''), args.get('city', ''), args.get('region', ''),
+        args.get('country', ''), args.get('place', ''), args.get('email2', ''))
     store.add_event('profile', f"Profile created for {profile.get('name')} (via MCP)")
     return {'slug': slug, 'profile': profile}
 
