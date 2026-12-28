@@ -28,7 +28,7 @@ Removals page. An assistant cannot draft until you have.
 
 Tools: `optout_status`, `optout_profile`, `optout_people`,
 `optout_person`, `optout_person_switch`, `optout_brokers`, `optout_broker`,
-`optout_draft_letters`, `optout_letters`, `optout_mark_sent`, `optout_reply`,
+`optout_draft_letters`, `optout_letters`, `optout_reply`,
 `optout_chase`, `optout_followups`, `optout_verdict`, `optout_scan`,
 `optout_coverage`, `optout_gaps`, `optout_add_gap`, `optout_report`.
 
@@ -74,7 +74,8 @@ when you no longer need them: they hold the same personal history.
 | `app.py` | HTTP server + JSON API + printable report |
 | `engine.py` | Bridge to the vendored engine (its exception type becomes `EngineError`) |
 | `store.py` | SQLite (`data/app.db`): events, verdicts, proof snapshots, scan runs |
-| `shots.py` | Headless Chrome screenshot + rendered page text |
+| `shots.py` | Opens a page once in headless Chrome: screenshot, text, final address |
+| `guard.py` | The only way out for that Chrome: public addresses, ports 80 and 443 |
 | `search_urls.py` | Best-effort people-search URL templates (assisted check) |
 | `coverage.py` | Compares your list with EasyOptOuts and Optery's public directory |
 | `static/` | Single-page UI (HTML/CSS/JS, hash routing) |
@@ -105,6 +106,9 @@ when you no longer need them: they hold the same personal history.
   engine's own `send`/`inbox` path with your mailbox configured.
 - It does not scan people-search sites reliably. Those sites are Cloudflare-gated
   or change their URLs; the check is assisted, never advertised as automated.
+- It does not take an assistant's word. Only you can mark a letter as sent or a
+  removal as verified, in the browser. The app asks you to confirm how many
+  letters you sent.
 - A sent letter is not a deletion. **Broker says removed** is their claim (engine
   `done`). **Verified gone** means you looked after the request and it was not
   there. **Still listed** means you looked and it was. "No record" is what they
@@ -144,7 +148,9 @@ and `/api/report` prints the same pairs.
 
 If the page was a Cloudflare wall, the picture is kept as `blocked` and never
 used in a pair, because a screenshot of a block page proves nothing. Screenshots
-are only taken of public pages on the broker's own site.
+are only taken of public pages on the broker's own site. A page that redirects
+to your computer, your home network or an unrelated site is stopped, and no
+picture is kept.
 
 ## Coverage comparison
 

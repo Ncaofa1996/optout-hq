@@ -382,12 +382,13 @@ async function viewRemovals() {
           ${to && !isForm ? `<a class="btn small primary" target="_blank" rel="noopener" href="${esc(gmail)}">Open in Gmail</a>
           <a class="btn small" href="${esc(mailto)}">Mail app</a>` : ''}
           <button class="btn small" data-act="copy" data-key="${esc(r.key)}">Copy letter</button>
-          <button class="btn small primary" data-act="mark-sent" data-ref="${esc(r.ref)}">Mark sent</button>
+          <button class="btn small primary" data-act="mark-sent" data-ref="${esc(r.ref)}" data-name="${esc(r.name)}">Mark sent</button>
         </div>
       </div>
       ${r.subject ? `<div class="muted" style="font-size:12px;margin-bottom:6px"><b>Subject:</b> ${esc(r.subject)}</div>` : ''}
       ${to ? `<div class="muted" style="font-size:12px;margin-bottom:6px"><b>To:</b> ${esc(to)}</div>` : ''}
       <pre>${esc(body)}</pre>
+      ${isForm ? '' : `<label class="row" style="margin-top:10px;font-size:13px"><input type="checkbox" class="sent-box" value="${esc(r.ref)}" data-name="${esc(r.name)}"> I sent this</label>`}
     </div>`;
   };
 
@@ -406,7 +407,7 @@ async function viewRemovals() {
         </div>
         <div class="row">
           <a class="btn small primary" target="_blank" rel="noopener" href="${esc(gmail)}">Open in Gmail</a>
-          <button class="btn small primary" data-act="mark-sent" data-ref="${esc(f.name)}">Mark sent</button>
+          <button class="btn small primary" data-act="mark-sent" data-ref="${esc(f.name)}" data-name="${esc(f.broker)}">Mark sent</button>
         </div>
       </div>
       ${f.subject ? `<div class="muted" style="font-size:12px;margin-bottom:6px"><b>Subject:</b> ${esc(f.subject)}</div>` : ''}
@@ -464,7 +465,8 @@ async function viewRemovals() {
     <h2 style="font-size:16px;margin:0 0 10px">Email letters waiting to go <span class="muted" style="font-weight:400">(${drafts.total})</span></h2>
     ${drafts.rows.length ? drafts.rows.map(r => draftCard(r, false)).join('')
       : `<div class="card empty"><b>No letters waiting</b>Draft some above, or you have sent them all.</div>`}
-    ${drafts.rows.length ? `<button class="btn" data-act="mark-sent-all">Mark all ${drafts.total} as sent</button>` : ''}
+    ${drafts.rows.length ? `<p class="muted" style="font-size:13px">Sent several? Tick "I sent this" on each one first.</p>
+    <button class="btn" id="mark-chosen" data-act="mark-sent-chosen" disabled>Mark 0 ticked letters as sent</button>` : ''}
   </div>
 
   <div style="margin-top:22px">
@@ -641,7 +643,7 @@ async function openBroker(key) {
         <dt>Email</dt><dd>${r.email ? esc(r.email) : '<span class="muted">none, web form only</span>'}</dd>
         <dt>How to opt out</dt><dd>${esc((r.ways || []).join(', '))}</dd>
         <dt>Request</dt><dd>${r.ref ? esc(r.ref) : '--'}${r.sent_at ? ' &middot; sent ' + esc(fmtDate(r.sent_at)) : ''}${r.due_at ? ' &middot; reply due ' + esc(fmtDate(r.due_at)) : ''}</dd>
-        <dt>Verdict</dt><dd>${r.verdict ? esc(r.verdict) + ` <span class="muted">(${r.verdict_by === 'optery' ? 'from an Optery report' : 'set by you'}, ${esc(fmtDate(r.verdict_at))})</span>` : '<span class="muted">not checked by you</span>'}</dd>
+        <dt>Verdict</dt><dd>${r.verdict ? esc(r.verdict) + ` <span class="muted">(${{ optery: 'from an Optery report', assistant: 'recorded by an assistant, not checked by you' }[r.verdict_by] || 'set by you'}, ${esc(fmtDate(r.verdict_at))})</span>` : '<span class="muted">not checked by you</span>'}</dd>
         ${r.suggestion ? `<dt>Scan hint</dt><dd>${esc(r.suggestion_why)} <span class="muted">(${esc(fmtDate(r.suggestion_at))}, not a result)</span></dd>` : ''}
       </dl>
 
@@ -665,7 +667,7 @@ async function openBroker(key) {
 
       ${r.ref && ['draft', 'form_ready'].indexOf(r.status) >= 0 ? `
       <div class="row" style="margin-top:14px">
-        <button class="btn primary" data-act="mark-sent" data-ref="${esc(r.ref)}">Mark sent</button>
+        <button class="btn primary" data-act="mark-sent" data-ref="${esc(r.ref)}" data-name="${esc(r.name)}">Mark sent</button>
       </div>` : ''}
 
       <div class="section-title">Proof</div>
@@ -794,14 +796,19 @@ async function act(name, node, ev) {
       return reload();
     }
     if (name === 'mark-sent') {
-      await api('/api/sent', { refs: [node.dataset.ref] });
+      if (!confirm(`Did you really send this to ${node.dataset.name}?\n\nMarking it as sent starts their reply deadline.`)) return;
+      await api('/api/sent', { refs: [node.dataset.ref], confirmed: 1 });
       toast('Marked as sent. The engine starts its reply clock.');
       closeDrawer();
       return reload();
     }
-    if (name === 'mark-sent-all') {
-      await api('/api/sent', { refs: ['all'] });
-      toast('Marked every waiting letter as sent.');
+    if (name === 'mark-sent-chosen') {
+      const boxes = $$('.sent-box:checked');
+      const names = boxes.map(b => b.dataset.name);
+      const shown = names.slice(0, 12).join('\n') + (names.length > 12 ? `\nand ${names.length - 12} more` : '');
+      if (!boxes.length || !confirm(`Mark ${boxes.length} letter${boxes.length === 1 ? '' : 's'} as sent?\n\n${shown}\n\nOnly do this for letters you really sent. It starts their reply deadlines.`)) return;
+      await api('/api/sent', { refs: boxes.map(b => b.value), confirmed: boxes.length });
+      toast(`Marked ${boxes.length} as sent.`);
       return reload();
     }
     if (name === 'copy') {
@@ -918,6 +925,12 @@ async function act(name, node, ev) {
 
 document.addEventListener('change', (ev) => {
   if (ev.target.id === 'who-switch') act('person-switch', ev.target);
+  if (ev.target.classList.contains('sent-box')) {
+    const ticked = $$('.sent-box:checked').length;
+    const button = $('#mark-chosen');
+    button.disabled = !ticked;
+    button.textContent = `Mark ${ticked} ticked letter${ticked === 1 ? '' : 's'} as sent`;
+  }
 });
 
 document.addEventListener('click', (ev) => {
