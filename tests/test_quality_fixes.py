@@ -218,7 +218,8 @@ class ExtraOnlyBrokerPagesAreOpened(Web):
     def shot(self, url):
         self.person()
         self.asked = []
-        shots.capture = lambda link, path, **_k: (self.asked.append(link), self.fake_capture(link, path))[1]
+        opened = shots.look
+        shots.look = lambda link, path, sites=None: (self.asked.append(link), opened(link, path, sites))[1]
         key = next(r['key'] for r in app.collect()[1] if 'spokeo.com' in r['website'])
         return self.ask('POST', '/api/shot', {'key': key, 'url': url}, self.page_headers())[0]
 
@@ -232,11 +233,11 @@ class ExtraOnlyBrokerPagesAreOpened(Web):
         self.assertEqual(self.shot('https://www.spokeo.com/Ann-Miller/Ohio/Cleveland'), 200)
 
     def test_a_name_that_leads_to_this_computer(self):
-        kept, shots.socket.getaddrinfo = shots.socket.getaddrinfo, lambda *a, **k: [(2, 1, 6, '', ('10.0.0.5', 443))]
+        kept, shots.guard.socket.getaddrinfo = shots.guard.socket.getaddrinfo, lambda *a, **k: [(2, 1, 6, '', ('10.0.0.5', 443))]
         try:
             self.assertIn('private', shots.refusal('https://broker.example/'))
         finally:
-            shots.socket.getaddrinfo = kept
+            shots.guard.socket.getaddrinfo = kept
 
 
 class ExtraBackupBeforeUpgrade(Case):

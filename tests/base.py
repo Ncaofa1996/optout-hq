@@ -34,11 +34,10 @@ class Case(unittest.TestCase):
         self.kept = [(people, 'DATA', people.DATA), (people, 'REGISTRY', people.REGISTRY),
                      (engine, 'DATA', engine.DATA), (store, 'DATA', store.DATA),
                      (engine.roster, 'load_brokers', engine.roster.load_brokers),
-                     (shots, 'capture', shots.capture), (shots, 'page_text', shots.page_text)]
+                     (shots, 'look', shots.look)]
         people.DATA = engine.DATA = store.DATA = self.data
         people.REGISTRY = self.data / 'people.json'
         engine.roster.load_brokers = no_network      # falls back to the shipped list
-        shots.capture = self.fake_capture
         self.page('')
 
     def tearDown(self):
@@ -47,17 +46,13 @@ class Case(unittest.TestCase):
             setattr(module, name, value)
         shutil.rmtree(self.data, ignore_errors=True)
 
-    def fake_capture(self, _url, path, **_kwargs):
-        path = Path(path)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(b'not a real picture')
-        return {'ok': True, 'path': str(path)}
-
     def page(self, text, blocked=False, delay=0):
-        def page_text(_url, **_kwargs):
+        def look(url, path, sites=None, **_kwargs):
             time.sleep(delay)
-            return {'ok': True, 'text': text, 'blocked': blocked, 'error': ''}
-        shots.page_text = page_text
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+            Path(path).write_bytes(b'not a real picture')
+            return {'ok': True, 'text': text, 'blocked': blocked, 'error': '', 'url': url, 'status': 200, 'path': str(path)}
+        shots.look = look
 
     def person(self, name='Ann Miller', place='other', region='Ohio'):
         email = name.split()[0].lower() + '@example.com'

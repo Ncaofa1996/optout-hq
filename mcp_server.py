@@ -155,15 +155,6 @@ def t_letters(_args):
     return {'letters': _draft_letters()}
 
 
-def t_mark_sent(args):
-    refs = args.get('refs') or []
-    if isinstance(refs, str):
-        refs = [refs]
-    done = engine.mark_sent(refs)
-    store.add_event('sent', f'Marked {len(done)} request(s) as sent (via MCP)')
-    return {'done': done}
-
-
 def t_reply(args):
     result = engine.read_reply(args.get('ref', ''), args.get('text', ''))
     store.add_event('reply', f"Read reply for {result.get('ref')}: {result.get('kind')} (via MCP)", ref=result.get('ref'))
@@ -184,9 +175,11 @@ def t_verdict(args):
     key, verdict = args.get('key'), args.get('verdict')
     if verdict not in ('found', 'clear', 'reappeared'):
         return {'error': 'verdict must be found, clear or reappeared'}
-    store.set_verdict(key, verdict, args.get('note'))
-    store.add_event('verdict', f"Marked {key} as {verdict} (via MCP)", broker=key)
-    return {'ok': True}
+    saved = store.set_verdict(key, verdict, args.get('note'), by='assistant')
+    if not saved:
+        return {'error': 'The person already recorded what they saw. Only they can change it, in the browser.'}
+    store.add_event('note', f"Assistant recorded {key} as {verdict}", broker=key)
+    return {'ok': True, 'note': 'Recorded. Only the person can verify a removal, in the browser.'}
 
 
 def t_scan(args):
@@ -283,13 +276,11 @@ TOOLS = [
      {'limit': {'type': 'integer'}, 'kind': {'type': 'string'}, 'match': {'type': 'string'}}, t_draft),
     ('optout_letters', 'List the draft letters and forms waiting to be sent, with their bodies.',
      {}, t_letters),
-    ('optout_mark_sent', 'Mark requests as sent by reference.',
-     {'refs': {'type': 'array', 'items': {'type': 'string'}}}, t_mark_sent),
     ('optout_reply', 'Hand a broker reply to the engine: it classifies it, updates state, drafts a counter.',
      {'ref': {'type': 'string'}, 'text': {'type': 'string'}}, t_reply),
     ('optout_chase', 'Draft reminders for overdue requests and list where to complain.', {}, t_chase),
     ('optout_followups', 'List queued follow-up mail (reminders, counters) not yet sent.', {}, t_followups),
-    ('optout_verdict', 'Record what the person says they saw on a broker\'s site: found, clear or reappeared. Never decide this from a scan hint.',
+    ('optout_verdict', 'Record what the person says they saw on a broker\'s site: found, clear or reappeared. Never decide this from a scan hint. It cannot verify a removal or change what the person set.',
      {'key': {'type': 'string'}, 'verdict': {'type': 'string'}, 'note': {'type': 'string'}}, t_verdict),
     ('optout_scan', 'Run the assisted exposure scan on up to N checkable sites. It saves screenshots and hints; only the person decides.',
      {'limit': {'type': 'integer'}}, t_scan),

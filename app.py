@@ -90,7 +90,7 @@ def derive_status(req, extra):
     if verdict == 'found':
         return 'exposed'
     if verdict == 'clear':
-        return 'clear'
+        return 'review' if extra.get('verdict_by') == 'assistant' else 'clear'
     if extra.get('suggestion'):
         return 'review'
     return 'new'
@@ -245,12 +245,11 @@ def _scan(targets, profile):
             url = row['search_url']
             stamp = time.strftime('%Y%m%d-%H%M%S')
             path = _shots_dir() / f"{row['key']}-{stamp}.png"
-            cap = shots.capture(url, path)
-            page = shots.page_text(url)
+            page = shots.look(url, path, broker_sites(row))
             text = (page.get('text') or '').lower()
             blocked = page.get('blocked') or (not page.get('ok'))
             if blocked:
-                seen, why = 'blocked', 'page blocked or unreadable'
+                seen, why = 'blocked', page.get('error') or 'page blocked or unreadable'
                 with SCAN_LOCK:
                     SCAN['blocked'] += 1
             else:
@@ -261,7 +260,7 @@ def _scan(targets, profile):
                 if hit:
                     with SCAN_LOCK:
                         SCAN['found'] += 1
-            if cap.get('ok'):
+            if page.get('path'):
                 store.add_snapshot(row['key'], 'blocked' if blocked else 'before', str(path), url=url, ref=row['ref'], note=why)
             store.set_suggestion(row['key'], seen, why)
             store.add_event('scan', f"{row['name']}: {why}, needs your review", broker=row['key'], ref=row['ref'])
@@ -605,8 +604,13 @@ class Handler(BaseHTTPRequestHandler):
                     store.add_event('draft', f"Form sheet written for {item['name']}", broker=item['broker'], ref=item['ref'])
                 return self._json({'made': made, 'count': len(made)})
             if path == '/api/sent':
-                refs = body.get('refs') or []
-                done = engine.mark_sent(refs if isinstance(refs, list) else [refs])
+                # only letters named one by one, with the number the person agreed to
+                refs = body.get('refs')
+                if not isinstance(refs, list) or not refs or 'all' in refs or len(set(refs)) != len(refs):
+                    return self._json({'error': 'Choose the letters you sent.'}, 400)
+                if body.get('confirmed') != len(refs):
+                    return self._json({'error': 'Confirm how many letters you sent.'}, 400)
+                done = engine.mark_sent(refs)
                 store.add_event('sent', f'Marked {len(done)} request(s) as sent')
                 return self._json({'done': done})
             if path == '/api/skip':
@@ -637,15 +641,14 @@ class Handler(BaseHTTPRequestHandler):
                 if refused:
                     return self._json({'error': refused}, 400)
                 path = _shots_dir() / f"{key}-{time.strftime('%Y%m%d-%H%M%S')}.png"
-                cap = shots.capture(url, path)
-                if not cap.get('ok'):
-                    return self._json({'error': cap.get('error', 'capture failed')}, 502)
+                page = shots.look(url, path, broker_sites(row))
+                if not page.get('path'):
+                    return self._json({'error': page.get('error') or 'The page could not be opened'}, 502)
                 # a picture of a Cloudflare wall proves nothing: it is kept, but as
                 # "blocked", so it can never become half of a before/after pair
-                page = shots.page_text(url)
                 blocked = bool(page.get('blocked') or not page.get('ok'))
                 kind = body.get('kind') if body.get('kind') in ('before', 'after') else 'proof'
-                store.add_snapshot(key, 'blocked' if blocked else kind, str(path), url=url, ref=row['ref'],
+                store.add_snapshot(key, 'blocked' if blocked else kind, str(path), url=page['url'], ref=row['ref'],
                                    note='page blocked or unreadable' if blocked else None)
                 if blocked:
                     store.add_event('shot', f"Screenshot saved for {row['name']} (page blocked or unreadable)", broker=key, ref=row['ref'])
