@@ -10,9 +10,15 @@ import time
 import unicodedata
 import zlib
 
-LIMIT_STREAM = 20_000_000        # one unpacked stream; a real page needs a small part of this
-LIMIT_TOTAL = 200_000_000
-SECONDS = 30
+LIMIT_STREAM = 8_000_000         # one unpacked stream; a real page needs a small part of this
+LIMIT_TOTAL = 100_000_000
+LIMIT_OBJECTS = 200_000
+LIMIT_ITEMS = 200_000            # in one list or dictionary
+LIMIT_STRING = 1_000_000         # one piece of text
+LIMIT_PIECES = 500_000           # pieces of text in the whole report
+LIMIT_KEPT = 10_000              # drawing states put aside at once
+LIMIT_FILTERS = 4                # how often one stream may be packed
+SECONDS = 15
 
 
 class Unreadable(ValueError):
@@ -32,6 +38,8 @@ class Word(bytes):
 
 
 _SPACE = b'\0\t\n\f\r '
+_BLANK = re.compile(rb'(?:[\0\t\n\f\r ]+|%[^\r\n]*)*')
+_OCTAL = re.compile(rb'[0-7]{1,3}')
 _TOKEN = re.compile(rb'[^\0\t\n\f\r ()<>\[\]{}/%]+')
 _REF = re.compile(rb'(\d{1,10})[\0\t\n\f\r ]+\d{1,5}[\0\t\n\f\r ]+R(?![A-Za-z])')
 _NUMBER = re.compile(rb'[+-]?(\d{1,15}\.?\d*|\.\d+)')
@@ -45,14 +53,7 @@ class Reader:
         self.data, self.at, self.depth = data, at, depth
 
     def skip(self):
-        while self.at < len(self.data):
-            if self.data[self.at] in _SPACE:
-                self.at += 1
-            elif self.data[self.at] == 37:                    # % starts a comment
-                while self.at < len(self.data) and self.data[self.at] not in b'\r\n':
-                    self.at += 1
-            else:
-                return
+        self.at = _BLANK.match(self.data, self.at).end()
 
     def value(self):
         self.skip()
@@ -67,6 +68,8 @@ class Reader:
             end = self.data.find(b'>', self.at)
             if end < 0:
                 raise EOFError
+            if end - self.at > LIMIT_STRING:
+                raise Unreadable('This PDF is too large to read.')
             digits = re.sub(rb'[^0-9A-Fa-f]', b'', self.data[self.at + 1:end])
             self.at = end + 1
             return bytes.fromhex((digits + b'0' * (len(digits) % 2)).decode())
@@ -88,7 +91,7 @@ class Reader:
 
     def _group(self, end):
         if self.depth > 40:
-            raise Unreadable('too deep')
+            raise Unreadable('This PDF could not be read.')
         self.at += len(end)
         self.depth += 1
         items = []
@@ -99,6 +102,8 @@ class Reader:
             if self.data.startswith(end, self.at):
                 self.at += len(end)
                 break
+            if len(items) >= LIMIT_ITEMS:
+                raise Unreadable('This PDF is too large to read.')
             items.append(self.value())
         self.depth -= 1
         return items if end == b']' else {key: value for key, value in zip(items[::2], items[1::2]) if isinstance(key, Name)}
@@ -107,10 +112,12 @@ class Reader:
         out, level = bytearray(), 1
         self.at += 1
         while self.at < len(self.data):
+            if len(out) > LIMIT_STRING:
+                raise Unreadable('This PDF is too large to read.')
             one = self.data[self.at:self.at + 1]
             self.at += 1
             if one == b'\\':
-                octal = re.compile(rb'[0-7]{1,3}').match(self.data, self.at)
+                octal = _OCTAL.match(self.data, self.at)
                 if octal:
                     self.at = octal.end()
                     out.append(int(octal.group(), 8) & 255)
@@ -132,10 +139,12 @@ class Pdf:
         if b'%PDF-' not in data[:1024]:
             raise Unreadable('This is not a PDF file.')
         self.data, self.objects, self.places = data, {}, {}
-        self.until, self.unpacked = time.monotonic() + SECONDS, 0
+        self.until, self.unpacked, self.pieces = time.monotonic() + SECONDS, 0, 0
         # every object says its own number, so the index at the end of the file is not needed. Later copies win.
         for found in re.finditer(rb'(?<![0-9])(\d{1,10})[\0\t\n\f\r ]+\d{1,5}[\0\t\n\f\r ]+obj(?![A-Za-z])', data):
             self.places[int(found[1])] = found.end()
+            if len(self.places) > LIMIT_OBJECTS:
+                raise Unreadable('This PDF is too large to read.')
         if re.search(rb'/Encrypt[\0\t\n\f\r ]*(\d+[\0\t\n\f\r ]+\d+[\0\t\n\f\r ]+R|<<)', data):
             raise Unreadable('This PDF is protected.')
         for number in list(self.places):
@@ -148,9 +157,9 @@ class Pdf:
         try:
             count, first = int(self.get(holder.get('N')) or 0), int(self.get(holder.get('First')) or 0)
             head = Reader(body)
-            pairs = [(int(head.value()), int(head.value())) for _ in range(min(count, 100_000))]
+            pairs = [(int(head.value()), int(head.value())) for _ in range(min(count, LIMIT_OBJECTS))]
             for number, offset in pairs:
-                if number not in self.places:
+                if number not in self.places and offset >= 0 and first >= 0 and len(self.objects) < 2 * LIMIT_OBJECTS:
                     self.objects[number] = Reader(body, first + offset).value()
         except (EOFError, TypeError, ValueError):
             return
@@ -200,7 +209,10 @@ class Pdf:
             return b''
         body = self.data[start:end]
         filters = self.get(holder.get('Filter')) or []
-        for one in filters if isinstance(filters, list) else [filters]:
+        filters = filters if isinstance(filters, list) else [filters]
+        if len(filters) > LIMIT_FILTERS:
+            return b''
+        for one in filters:
             one = self.get(one)
             try:
                 if one in ('FlateDecode', 'Fl'):
@@ -299,6 +311,9 @@ def _draw(pdf, body, resources, base, out, depth=0):
                 said += ' '                                    # a wide gap is a space
         spot = _times(text, now)
         out.append((round(spot[5], 1), said))
+        pdf.pieces += 1
+        if pdf.pieces > LIMIT_PIECES:
+            raise Unreadable('This PDF is too large to read.')
 
     count = 0
     while True:
@@ -315,6 +330,8 @@ def _draw(pdf, body, resources, base, out, depth=0):
             continue
         numbers = [g for g in given if isinstance(g, float)]
         if item == b'q':
+            if len(kept) >= LIMIT_KEPT:
+                raise Unreadable('This PDF could not be read.')
             kept.append((now, read, lead))
         elif item == b'Q' and kept:
             now, read, lead = kept.pop()

@@ -208,7 +208,10 @@ picture is kept.
 **In the app:** open *Look yourself up*, then *Add results from an Optery report*, and choose
 the Exposure Report (PDF) or paste its text. `optery_report.py` looks for lines that are
 exactly the name or address of a broker on the list, shows them, and adds only the ones you
-leave ticked. The file is read on this computer and is not kept. `pdf_text.py` reads the PDF
+leave ticked. A name that fits several companies is never guessed: you pick one or leave it out.
+Before anything is added you confirm whose report it is, and the server refuses it otherwise.
+If the report does not name the selected person, the page says so clearly. The confirmation is
+kept in the history. The file is read on this computer and is not kept. `pdf_text.py` reads the PDF
 with the standard library. It cannot read a protected PDF, or one that holds only pictures.
 
 **Older reports, prepared by hand:**

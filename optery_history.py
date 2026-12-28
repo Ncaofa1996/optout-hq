@@ -44,22 +44,25 @@ def _find(catalogue, items):
     for broker in catalogue:
         key = _norm(broker['name'])
         if key:
-            by_norm.setdefault(key, broker)
+            by_norm.setdefault(key, {})[broker['key']] = broker
         for host in _hosts(broker):
-            by_stem.setdefault(host.split('.')[0], broker)
+            by_stem.setdefault(host.split('.')[0], {})[broker['key']] = broker
     out = []
     for item in items:
         name = item['name']
-        hit = by_norm.get(_norm(name))
-        if not hit:
+        fits = by_norm.get(_norm(name)) or {}
+        if not fits:
             # domain-style names ("PropertyRecord.com") and smashed names
             # ("Public Data Check" -> publicdatacheck) are looked up against
             # the broker websites' stems. No token-overlap guessing.
             stem = name.lower().strip().rstrip('.')
             candidates = {stem.split('.')[0]} if '.' in stem else set()
             candidates.add(_norm(name).replace(' ', ''))
-            hit = next((by_stem[c] for c in candidates if c in by_stem), None)
-        out.append({**item, 'broker': {'key': hit['key'], 'name': hit['name']} if hit else None})
+            for one in candidates:
+                fits = {**fits, **by_stem.get(one, {})}
+        hit = next(iter(fits.values())) if len(fits) == 1 else None      # a name that fits several is not a match
+        out.append({**item, 'broker': {'key': hit['key'], 'name': hit['name']} if hit else None,
+                    'could_be': [] if hit else [f['name'] for f in fits.values()]})
     return out
 
 

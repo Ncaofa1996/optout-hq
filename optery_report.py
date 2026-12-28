@@ -1,11 +1,14 @@
 """Read one Optery Exposure Report and match its sites to the broker list.
 
 In the report each screenshot has the site's name on a line of its own. Those lines are
-looked up here by exact name or web address, never by resemblance. Reading saves nothing:
-the person sees the matches first and chooses. The report itself is not kept."""
+looked up here by exact name or web address, never by resemblance. A name that fits several
+brokers is a question for the person, never a guess. Reading saves nothing: the server only
+remembers what it read for a while, so that adding can be held to it. The report is not kept."""
 
 import json
 import re
+import secrets
+import threading
 import time
 
 import coverage
@@ -20,6 +23,10 @@ MONTHS = 'january february march april may june july august september october no
 
 # lines that every report has and that name no site
 PLAIN = re.compile(r'optery|exposure report|scan summary|terms of use|\bpage\b|:|20\d\d', re.I)
+
+
+REMEMBER = 2 * 3600                    # seconds between reading a report and adding from it
+_READ, _LOCK = {}, threading.Lock()     # {ticket: what that report offered, and for whom}
 
 
 class NotAReport(ValueError):
@@ -63,15 +70,35 @@ def _index(rows):
     return index
 
 
-def _pick(found):
-    """One broker, or None when a name could mean several. A site with public listings is the likely one."""
-    found = list(found.values())
-    public = [row for row in found if row['type'] in ('people-search', 'public-records')]
-    return found[0] if len(found) == 1 else public[0] if len(public) == 1 else None
+def _can_add(row):
+    return row['status'] in OPEN and not (row['status'] == 'clear' and row['verdict_by'] == 'person')
+
+
+def remember(person, found):
+    """Keep what was read, for this person only, and return the ticket that adding needs."""
+    ticket, now = secrets.token_urlsafe(16), time.time()
+    with _LOCK:
+        for old in [t for t, r in _READ.items() if now - r['at'] > REMEMBER] + list(_READ)[:-9]:
+            _READ.pop(old, None)
+        _READ[ticket] = {'at': now, 'person': person, 'date': found['date'], 'names_you': found['names_you'],
+                         'keys': {f['key'] for f in found['found']},
+                         'could_be': {a['line']: {o['key'] for o in a['could_be']} for a in found['ambiguous']}}
+    return ticket
+
+
+def recall(ticket, person):
+    with _LOCK:
+        kept = _READ.get(ticket) if isinstance(ticket, str) else None
+    return kept if kept and kept['person'] == person and time.time() - kept['at'] <= REMEMBER else None
+
+
+def forget(ticket):
+    with _LOCK:
+        _READ.pop(ticket, None)
 
 
 def read(data, text, profile, rows):
-    """What the report names: {date, names_you, found: [...], others: [...], unknown: [...]}."""
+    """What the report names: {date, names_you, found, ambiguous, others, unknown}."""
     if data:
         try:
             lines = pdf_text.lines(data)
@@ -86,7 +113,7 @@ def read(data, text, profile, rows):
         raise NotAReport('This looks like a Removals Report, which lists sites that took you down. Choose the Exposure Report instead.')
     if 'optery' not in whole:
         raise NotAReport('This does not look like an Optery report.')
-    index, found, others, unknown = _index(rows), {}, [], []
+    index, found, ambiguous, others, unknown = _index(rows), {}, {}, [], []
     try:
         directory = {_tight(item['name']): item['name'] for item in json.loads(coverage.OPTERY_SOURCE.read_text(encoding='utf-8'))}
     except (OSError, ValueError):
@@ -95,19 +122,32 @@ def read(data, text, profile, rows):
         word = _tight(re.sub(r'^https?://(www\.)?|/$', '', line.lower()))
         if len(word) < 4 or len(line) > 80 or word == 'optery':
             continue
-        row = _pick(index.get(word) or index.get(_tight(optery_history._norm(line))) or {})
-        if row:
+        fits = list((index.get(word) or index.get(_tight(optery_history._norm(line))) or {}).values())
+        if len(fits) > 1:
+            ambiguous.setdefault(word, {'line': line, 'could_be': [
+                {'key': r['key'], 'name': r['name'], 'status_label': r['status_label'], 'can_add': _can_add(r)} for r in fits]})
+        elif fits:
+            row = fits[0]
             one = found.setdefault(row['key'], {'key': row['key'], 'name': row['name'], 'status': row['status'], 'status_label': row['status_label'],
-                                                'sites': [], 'can_add': row['status'] in OPEN and not (row['status'] == 'clear' and row['verdict_by'] == 'person')})
+                                                'sites': [], 'can_add': _can_add(row)})
             if line not in one['sites']:
                 one['sites'].append(line)
         elif word in directory and directory[word] not in others:
             others.append(directory[word])
         elif word not in directory and len(line) <= 40 and lines.count(line) == 1 and not PLAIN.search(line):
             unknown.append(line)                              # perhaps a site the app has never heard of
-    return {'date': _date('\n'.join(lines)), 'names_you': _names(profile, whole), 'found': list(found.values()), 'others': others, 'unknown': unknown[:60]}
+    return {'date': _date('\n'.join(lines)), 'names_you': _names(profile, lines), 'found': list(found.values()),
+            'ambiguous': list(ambiguous.values()), 'others': others, 'unknown': unknown[:60]}
 
 
-def _names(profile, whole):
-    parts = [_tight(part) for part in ((profile or {}).get('name') or '').split()]
-    return bool(parts) and parts[0] in whole and parts[-1] in whole
+def _names(profile, lines):
+    """Is the person's first and last name on one line? 'Ann' inside 'Annapolis' does not count."""
+    words = lambda text: re.findall(r"[^\W\d_]+", text.lower())
+    name = words((profile or {}).get('name') or '')
+    if not name:
+        return False
+    for line in lines:
+        said = words(line)
+        if name[0] in said and name[-1] in said[said.index(name[0]):] or _tight(line) == ''.join(name):
+            return True
+    return False

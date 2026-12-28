@@ -636,7 +636,8 @@ class Handler(BaseHTTPRequestHandler):
         return self._json({'ok': True, 'verdict': after})
 
     def _optery(self, step, body):
-        """'read' shows what a report names and saves nothing. 'add' saves the brokers the person ticked."""
+        """'read' shows what a report names and saves nothing. 'add' saves the brokers the person ticked,
+        only from a report read for this person, and only after they confirmed whose report it is."""
         import optery_report
         if body.get('person') != people.active():
             return self._json({'error': 'Another person is selected now. Reload the page.'}, 409)
@@ -656,20 +657,31 @@ class Handler(BaseHTTPRequestHandler):
             if not data and not text.strip():
                 return self._json({'error': 'Choose the report, or paste its text.'}, 400)
             try:
-                return self._json(optery_report.read(data, text, profile, rows))
+                found = optery_report.read(data, text, profile, rows)
+                return self._json({**found, 'report': optery_report.remember(people.active(), found)})
             except optery_report.NotAReport as problem:
                 return self._json({'error': str(problem)}, 400)
-        keys, date = body.get('keys'), body.get('date') or ''
-        by_key = {r['key']: r for r in rows}
-        if not isinstance(keys, list) or not keys or any(not isinstance(k, str) or k not in by_key for k in keys):
-            return self._json({'error': 'Choose the companies to add.'}, 400)
-        if not isinstance(date, str) or date and not re.fullmatch(r'20\d\d-\d\d-\d\d', date):
-            return self._json({'error': 'The report date is not a date.'}, 400)
-        added = 0
-        for key in dict.fromkeys(keys):
+        kept = optery_report.recall(body.get('report'), people.active())
+        if not kept:
+            return self._json({'error': 'Read the report again first. Nothing was added.'}, 409)
+        if body.get('confirmed') is not True:
+            return self._json({'error': f"Confirm that this report is about {profile['name']}. Nothing was added."}, 400)
+        if not kept['names_you'] and body.get('name_missing_ok') is not True:
+            return self._json({'error': f"This report does not name {profile['name']}. Confirm that it is still theirs. Nothing was added."}, 400)
+        keys, choices = body.get('keys') or [], body.get('choices') or {}
+        if not isinstance(keys, list) or not isinstance(choices, dict) or not keys and not choices \
+                or any(not isinstance(k, str) or k not in kept['keys'] for k in keys) \
+                or any(not isinstance(k, str) or k not in kept['could_be'].get(line, ()) for line, k in choices.items()):
+            return self._json({'error': 'Choose companies that this report names.'}, 400)
+        by_key, added = {r['key']: r for r in rows}, 0
+        report = 'an Optery report' + (f" of {kept['date']}" if kept['date'] else '')
+        store.add_event('optery', f"You confirmed that {report} is about {profile['name']}"
+                        + ('' if kept['names_you'] else ', although the report does not name them'))
+        for key in dict.fromkeys([*keys, *choices.values()]):
             if by_key[key]['status'] in optery_report.OPEN and store.set_verdict(key, 'found', by='optery'):
-                store.add_event('optery', f"An Optery report{' of ' + date if date else ''} found you at {by_key[key]['name']}", broker=key)
+                store.add_event('optery', f"A{report[1:]} found you at {by_key[key]['name']}", broker=key)
                 added += 1
+        optery_report.forget(body['report'])
         return self._json({'added': added})
 
     def _post(self):
@@ -835,7 +847,14 @@ class Handler(BaseHTTPRequestHandler):
                 import optery_history
                 if not optery_history.SOURCE.exists():
                     return self._json({'error': 'No Optery reports have been imported on this computer.'}, 404)
-                _, rows = collect()
+                profile, rows = collect()
+                if not profile:
+                    return self._json({'error': 'Set up your profile first.'}, 400)
+                if body.get('person') != people.active():
+                    return self._json({'error': 'Another person is selected now. Reload the page.'}, 409)
+                if body.get('confirmed') is not True:
+                    return self._json({'error': f"Confirm that these reports are about {profile['name']}. Nothing was imported."}, 400)
+                store.add_event('optery', f"You confirmed that the saved Optery reports are about {profile['name']}")
                 applied = optery_history.apply(rows)
                 store.add_event('optery', f'Imported Optery report history: {applied} broker(s) marked')
                 return self._json({'applied': applied})

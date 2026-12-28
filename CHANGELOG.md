@@ -16,6 +16,11 @@ are grouped by the date they reached `main`. What comes next is in the
 - **Add results from an Optery report** reads an Exposure Report (PDF or pasted text), shows which
   companies it names, and adds the ones you leave ticked. The report is not kept. What you saw
   yourself is never replaced.
+- Nothing is added until you confirm that the report is about the person selected now. The server
+  checks this too, and only accepts companies from a report it has just read for that person.
+- A name that fits several companies (RecordsFinder, for one) is shown with the choices and left
+  out until you pick. The older import from `data_sources/optery_reports/` used to take the first
+  one it found. It now leaves such names unmatched.
 - Fixed: saving a profile used to import the reports in `data_sources/optery_reports/` by itself,
   whoever was selected. With two people, one person's results could land on the other's list. Now
   it happens only when you press the button, and the app asks whose reports they are.

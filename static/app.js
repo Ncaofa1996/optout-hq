@@ -11,7 +11,7 @@ const STATE = {
   siteNotes: {},        // notes on the first 15 sites that are typed but not saved
   folds: new Set(),     // what is unfolded there
   lookSite: null,       // the site you chose to answer again
-  report: { text: '', read: null, untick: new Set() },      // an Optery report you are looking through
+  report: { text: '', read: null, untick: new Set(), pick: {}, sure: false },      // an Optery report you are looking through
   scan: null,
   optery: null,
   people: [],
@@ -142,7 +142,7 @@ async function saveProfile() {
 /* What was on screen belongs to the person before. */
 function startOver() {
   STATE.lookSite = null;
-  STATE.report = { text: '', read: null, untick: new Set() };
+  STATE.report = { text: '', read: null, untick: new Set(), pick: {}, sure: false };
   STATE.opened.clear();
 }
 
@@ -361,9 +361,11 @@ async function viewLookup() {
 
 /* An Optery report: choose the file, see which companies it names, then add the ones you ticked. */
 function reportHtml() {
-  const { text, read } = STATE.report;
+  const { text, read, pick, sure } = STATE.report;
+  const p = STATE.overview.profile;
   if (!read) {
-    return `<p class="muted">Choose the Exposure Report you downloaded from Optery. It is read on this computer and not kept.</p>
+    return `<p>Results will be added for <b>${esc(p.name)}</b>, the person selected now.</p>
+      <p class="muted">Choose the Exposure Report you downloaded from Optery. It is read on this computer and not kept.</p>
       <label class="field">Exposure Report (PDF)<input type="file" id="report-file" accept="application/pdf,.pdf"></label>
       <details class="fold" data-fold="look:paste" ${STATE.folds.has('look:paste') ? 'open' : ''}><summary>Paste the text instead</summary>
         <label class="field">Text of the report<textarea id="report-text" rows="5">${esc(text)}</textarea></label></details>
@@ -371,15 +373,19 @@ function reportHtml() {
   }
   const add = read.found.filter(f => f.can_add);
   const rest = read.found.filter(f => !f.can_add);
-  const ticked = add.filter(f => !STATE.report.untick.has(f.key)).length;
-  const p = STATE.overview.profile;
+  const count = add.filter(f => !STATE.report.untick.has(f.key)).length + Object.keys(pick).length;
+  const any = add.length || read.ambiguous.some(a => a.could_be.some(o => o.can_add));
   return `<p>${read.date ? `Report of ${esc(fmtDate(new Date(read.date + 'T12:00').getTime() / 1000))}. ` : ''}${add.length ? `It names ${add.length === 1 ? 'one company' : add.length + ' companies'} you can add to your removal list.` : 'It names no company that can be added.'} Nothing is saved yet.</p>
-    ${read.names_you ? '' : `<p class="warn"><b>${esc(p.name)} is not named in this report.</b> Check that it is the right one.</p>`}
     ${add.length ? `<ul class="ticks">${add.map(f => `<li><label><input type="checkbox" class="report-box" value="${esc(f.key)}" ${STATE.report.untick.has(f.key) ? '' : 'checked'}><span><b>${esc(f.sites.join(', '))}</b><span class="muted">${esc(f.name)}</span></span></label></li>`).join('')}</ul>` : ''}
+    ${read.ambiguous.length ? `<h3>Which company is it?</h3><p class="muted">These names fit more than one company. The picture in the report shows which one it is. If you are not sure, leave it out.</p>
+      <ul class="ticks">${read.ambiguous.map((a, n) => `<li><label class="field" for="pick-${n}">${esc(a.line)}<select id="pick-${n}" class="report-pick" data-line="${esc(a.line)}"><option value="">Leave it out</option>${a.could_be.map(o =>
+        `<option value="${esc(o.key)}" ${pick[a.line] === o.key ? 'selected' : ''} ${o.can_add ? '' : 'disabled'}>${esc(o.name)}${o.can_add ? '' : ` (${esc(o.status_label.toLowerCase())})`}</option>`).join('')}</select></label></li>`).join('')}</ul>` : ''}
     ${rest.length ? `<p class="muted">Already handled: ${rest.map(f => `${esc(f.sites.join(', '))} (${esc(f.status_label.toLowerCase())})`).join(', ')}.</p>` : ''}
     ${read.others.length ? `<p class="muted">Named, but not on your broker list, so deal with these on their own sites: ${read.others.map(esc).join(', ')}.</p>` : ''}
     ${read.unknown.length ? `<details class="fold" data-fold="look:unknown" ${STATE.folds.has('look:unknown') ? 'open' : ''}><summary>Lines the app did not recognise (${read.unknown.length})</summary><p class="muted">Some may be sites. Deal with those yourself: ${read.unknown.map(esc).join(', ')}.</p></details>` : ''}
-    <div class="row">${add.length ? `<button class="btn primary" id="report-add" data-act="report-add" ${ticked ? '' : 'disabled'}>Add ${ticked} to my removal list</button>` : ''}
+    ${any ? `<div class="${read.names_you ? 'whose' : 'warn whose danger'}">${read.names_you ? '' : `<p><b>This report does not name ${esc(p.name)}.</b> It may belong to somebody else. If it does, switch to that person first.</p>`}
+      <label><input type="checkbox" id="report-sure" ${sure ? 'checked' : ''}><span>${read.names_you ? `This report is about <b>${esc(p.name)}</b>.` : `I checked: this report is about <b>${esc(p.name)}</b>, even though it does not name them.`}</span></label></div>` : ''}
+    <div class="row">${any ? `<button class="btn primary" id="report-add" data-act="report-add" ${count && sure ? '' : 'disabled'}>Add ${count} for ${esc(p.name)}</button>` : ''}
       <button class="btn ghost" data-act="report-clear">Choose another report</button></div>`;
 }
 
@@ -543,7 +549,7 @@ function viewDashboard() {
     </div>
     <p class="muted" style="font-size:12px;margin:0 0 8px">Removal report ${esc(op.removal_report.date)}: ${op.removal_report.brokers_removed_or_not_found} removed or not found, ${op.removal_report.screenshot_pairs} screenshot pairs.
       Exposure report ${esc(op.exposure_report.date)} (${esc(op.exposure_report.plan)}): ${op.matched_exposed} of ${op.exposure_report.items.length} exposed profiles matched a broker in this list.</p>
-    <div class="row" style="gap:6px">${op.exposed_items.map(i => `<span class="pill ${i.broker ? 'exposed' : ''}" title="${esc(i.tier)}${i.broker ? '' : ' (not in this list)'}">${esc(i.name)}</span>`).join('')}</div>
+    <div class="row" style="gap:6px">${op.exposed_items.map(i => `<span class="pill ${i.broker ? 'exposed' : ''}" title="${esc(i.tier)}${i.broker ? '' : i.could_be && i.could_be.length ? ` (fits several companies, so it was not matched: ${esc(i.could_be.join(', '))})` : ' (not in this list)'}">${esc(i.name)}</span>`).join('')}</div>
   </div>` : ''}
   </details>`;
 }
@@ -1076,6 +1082,13 @@ function route() {
 
 /* ---------- actions ---------- */
 
+/* The button says how many will be added and for whom. It waits for your word that the report is theirs. */
+function showCount() {
+  const count = $$('.report-box:checked').length + Object.keys(STATE.report.pick).length;
+  $('#report-add').disabled = !count || !STATE.report.sure;
+  $('#report-add').textContent = `Add ${count} for ${STATE.overview.profile.name}`;
+}
+
 function showLookCard() {
   const next = $('#look-card .open-site') || $('.look-next .btn');
   scrollTo(0, 0);
@@ -1148,10 +1161,11 @@ async function act(name, node, ev) {
       STATE.report.read = await api('/api/optery/read', { file: packed, text: file ? '' : text, person: STATE.active });
       return render();
     }
-    if (name === 'report-clear') { STATE.report = { text: '', read: null, untick: new Set() }; return render(); }
+    if (name === 'report-clear') { STATE.report = { text: '', read: null, untick: new Set(), pick: {}, sure: false }; return render(); }
     if (name === 'report-add') {
-      const res = await api('/api/optery/add', { keys: $$('.report-box:checked').map(b => b.value), date: STATE.report.read.date, person: STATE.active });
-      STATE.report = { text: '', read: null, untick: new Set() };
+      const res = await api('/api/optery/add', { report: STATE.report.read.report, keys: $$('.report-box:checked').map(b => b.value), choices: STATE.report.pick,
+        confirmed: STATE.report.sure, name_missing_ok: !STATE.report.read.names_you && STATE.report.sure, person: STATE.active });
+      STATE.report = { text: '', read: null, untick: new Set(), pick: {}, sure: false };
       STATE.folds.delete('look:report');
       toast(`Added ${brokers(res.added)} to your removal list.`);
       await reload();
@@ -1317,7 +1331,7 @@ async function act(name, node, ev) {
     }
     if (name === 'apply-optery') {
       if (!confirm(`Are these reports about ${STATE.overview.profile.name}?\n\nThey are added to this person's list.`)) return;
-      const res = await api('/api/optery/apply', {});
+      const res = await api('/api/optery/apply', { person: STATE.active, confirmed: true });
       toast(`Imported ${res.applied} broker verdict(s) from Optery reports.`);
       return reload();
     }
@@ -1353,10 +1367,14 @@ document.addEventListener('change', (ev) => {
   if (ev.target.dataset.pages) { ev.target.dataset.page = ev.target.value; act(ev.target.dataset.pages, ev.target); }
   if (ev.target.classList.contains('report-box')) {
     STATE.report.untick[ev.target.checked ? 'delete' : 'add'](ev.target.value);
-    const ticked = $$('.report-box:checked').length;
-    $('#report-add').disabled = !ticked;
-    $('#report-add').textContent = `Add ${ticked} to my removal list`;
+    showCount();
   }
+  if (ev.target.classList.contains('report-pick')) {
+    if (ev.target.value) STATE.report.pick[ev.target.dataset.line] = ev.target.value;
+    else delete STATE.report.pick[ev.target.dataset.line];
+    showCount();
+  }
+  if (ev.target.id === 'report-sure') { STATE.report.sure = ev.target.checked; showCount(); }
   if (ev.target.classList.contains('sent-box')) {
     const ticked = $$('.sent-box:checked').length;
     const button = $('#mark-chosen');
