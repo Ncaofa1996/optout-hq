@@ -5,10 +5,24 @@ put Cloudflare in front of them, so the app never treats a template as truth:
 the check is assisted and the person confirms what they see.
 """
 
+import re
 import urllib.parse
 
 
+def _without_gaps(template, p):
+    """Leave out the city or state that is not known, with its comma, dash or name. A search for ", Ohio" finds
+    nothing, and nothing found can look like good news."""
+    for part, value in (('{city}', p.get('city')), ('{state}', p.get('region'))):
+        if (value or '').strip():
+            continue
+        template = re.sub(r'(%2C%20|-)' + part + '|' + part + r'(%2C%20|-)', '', template)      # beside the other one
+        template = re.sub(r'(?<=[?&])\w+=' + part + '&?', '', template)                         # its own field
+        template = template.replace('/' + part, '/')                                            # the last part of a path
+    return template.rstrip('?&')
+
+
 def _fill(template, p):
+    template = _without_gaps(template, p)
     first = (p.get('name') or '').split()[0] if p.get('name') else ''
     parts = (p.get('name') or '').split()
     last = parts[-1] if len(parts) > 1 else ''
@@ -24,8 +38,8 @@ def _fill(template, p):
 
 
 SEARCH_URLS = {
-    'truepeoplesearch.com': {'template': 'https://www.truepeoplesearch.com/results?name={name}&citystatezip={city}, {state}', 'note': 'Cloudflare may block automated checks; open in your browser'},
-    'fastpeoplesearch.com': {'template': 'https://www.fastpeoplesearch.com/results?name={name}&citystatezip={city}, {state}', 'note': ''},
+    'truepeoplesearch.com': {'template': 'https://www.truepeoplesearch.com/results?name={name}&citystatezip={city}%2C%20{state}', 'note': 'Cloudflare may block automated checks; open in your browser'},
+    'fastpeoplesearch.com': {'template': 'https://www.fastpeoplesearch.com/results?name={name}&citystatezip={city}%2C%20{state}', 'note': ''},
     'whitepages.com': {'template': 'https://www.whitepages.com/name/{name_dash}/{city}-{state}', 'note': ''},
     'spokeo.com': {'template': 'https://www.spokeo.com/search/people?q={name}&location={city}%2C%20{state}', 'note': ''},
     'beenverified.com': {'template': 'https://www.beenverified.com/people/{name_dash}/', 'note': ''},

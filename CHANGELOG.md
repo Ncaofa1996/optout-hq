@@ -6,6 +6,17 @@ are grouped by the date they reached `main`. What comes next is in the
 
 ## 28 December 2026
 
+### Profiles without a city
+
+Found by running an invented Ohio resident through the whole app.
+
+- The scan asks for your city first. Without one, most search pages find nothing, which can
+  look like good news. Letters still work without a city.
+- Search links leave out a missing city or state instead of searching for ", Ohio".
+- The TruePeopleSearch and FastPeopleSearch search links work again. The stricter link
+  check in #6 had removed them.
+- Saving a new profile shows the right number of sites, and no stray comma.
+
 ### Dashboard ([#6](https://github.com/Ncaofa1996/optout-hq/pull/6))
 
 The reasoning is in the [design document](docs/design/next-actions-dashboard.md).
