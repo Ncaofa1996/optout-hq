@@ -231,6 +231,7 @@ def requests():
                 'due_at': request.get('due_at') or 0,
                 'via': request.get('via', ''),
                 'form': records.form_waiting(request),
+                'reminded': request.get('reminded') or 0,
                 'log': request.get('log', [])[-5:],
                 'answers': len(request.get('answers', []) or []),
             }
@@ -259,6 +260,20 @@ def draft_forms(limit=10, kind='', match=''):
         storage.save(state)
         return [{'ref': r['ref'], 'broker': r['broker'],
                  'name': state['brokers'][r['broker']]['name']} for r in made]
+
+
+def start_request(key):
+    """Write the letter, or the form sheet, for exactly this broker. Returns None when the engine has neither."""
+    with _home(write=True):
+        state = storage.load()
+        _ensure_brokers(state)
+        broker = state['brokers'].get(key)
+        if not broker:
+            raise EngineError('unknown broker')
+        # the full name lets the engine write to classes it leaves out of batches; the key keeps it to this one
+        made = _call(tracker.prepare, state, 1, broker['name'], not broker.get('email'), confirm=lambda: True, keys=[key])
+        storage.save(state)
+        return {'ref': made[0]['ref'], 'broker': key, 'name': broker['name']} if made else None
 
 
 def mark_sent(refs):

@@ -24,6 +24,7 @@ import engine
 import people
 import search_urls
 import shots
+import steps
 import store
 
 ROOT = Path(__file__).resolve().parent
@@ -75,8 +76,10 @@ def derive_status(req, extra):
             return 'still_listed'
         if looked and verdict == 'clear' and state in ('done', 'suppressed'):
             return 'verified'
+        if req['form']:             # also a form that became the way on after a letter bounced or a reminder
+            return 'form_ready'
         if state == 'draft':
-            return 'form_ready' if req['form'] else 'draft'
+            return 'draft'
         if state in IN_PROGRESS_STATES:
             return 'in_progress'
         if state == 'done':
@@ -105,6 +108,10 @@ def collect():
     snaps = {}
     for shot in store.snapshots():
         snaps.setdefault(shot['broker'], []).append(shot)
+    consent = engine.consent_given()
+    letters = {}
+    for item in engine.followups():
+        letters.setdefault(item['ref'], item)
     now = time.time()
     rows = []
     for broker in brokers:
@@ -120,6 +127,8 @@ def collect():
                           or status == 'reappeared',
             'ref': req['ref'] if req else None,
             'words': req['words'] if req else '',
+            'state': req['state'] if req else '',
+            'reminded': req['reminded'] if req else 0,
             'sent_at': req['sent_at'] if req else 0,
             'due_at': req['due_at'] if req else 0,
             'overdue': bool(req and req['state'] in WAITING_STATES and req['due_at'] and req['due_at'] < now),
@@ -137,6 +146,8 @@ def collect():
             'photo': snaps[key][0]['path'].rsplit('/', 1)[-1] if snaps.get(key) else None,
             'search_url': search_urls.build_search_url(profile or {}, broker),
         })
+        rows[-1]['privacy_url'] = steps.web_address(broker['rights_url']) or steps.web_address(broker['website'])
+        rows[-1]['step'] = steps.next_step(rows[-1], consent, letters.get(rows[-1]['ref']))
     return profile, rows
 
 
@@ -171,6 +182,8 @@ def overview():
         'consent': engine.consent_given(),
         'mail_configured': engine.mail_configured(),
         'kpis': kpis,
+        'next': steps.next_groups(rows, bool(kpis['scanned']), SCAN['running']) if profile else [],
+        'next_due': min((r['due_at'] for r in rows if r['status'] == 'in_progress' and r['due_at'] > time.time()), default=0),
         'pipeline': [
             {'key': 'verified', 'label': 'Verified gone', 'count': counts['verified']},
             {'key': 'claimed', 'label': 'Broker says removed', 'count': counts['claimed']},
@@ -202,6 +215,9 @@ def filtered_rows(params):
         rows = [r for r in rows if r['type'] == typ]
     if status:
         rows = [r for r in rows if r['status'] == status]
+    group = (params.get('group', [''])[0] or '').strip()
+    if group:
+        rows = [r for r in rows if r['step']['group'] == group]
     order = {'exposed': 0, 'still_listed': 0, 'reappeared': 1, 'review': 1, 'draft': 2, 'form_ready': 3,
              'in_progress': 4, 'claimed': 5, 'opted_out': 5, 'verified': 5, 'no_record': 6, 'refused': 7, 'bounced': 8, 'id_wall': 9, 'clear': 10, 'new': 11, 'skipped': 12}
     rows.sort(key=lambda r: (order.get(r['status'], 99), r['name'].lower()))
@@ -210,7 +226,7 @@ def filtered_rows(params):
     total = len(rows)
     page_rows = rows[(page - 1) * size: page * size]
     if params.get('with_body', [''])[0] != '1':
-        page_rows = [{k: v for k, v in r.items() if k not in ('body', 'subject')} for r in page_rows]
+        page_rows = [{k: v for k, v in r.items() if k not in ('body', 'subject', 'step')} for r in page_rows]
     return {'total': total, 'page': page, 'size': size, 'rows': page_rows}
 
 
@@ -598,6 +614,17 @@ class Handler(BaseHTTPRequestHandler):
                 for item in made:
                     store.add_event('draft', f"Letter drafted for {item['name']}", broker=item['broker'], ref=item['ref'])
                 return self._json({'made': made, 'count': len(made)})
+            if path == '/api/start':
+                row = next((r for r in collect()[1] if r['key'] == body.get('key')), None)
+                if not row:
+                    return self._json({'error': 'unknown broker'}, 404)
+                if row['email'] and not engine.consent_given():
+                    return self._json({'error': 'Confirm the warning first: these letters tell brokers your name and email.'}, 409)
+                item = engine.start_request(row['key'])
+                if not item:
+                    return self._json({'error': 'The app cannot write to this broker now. Use their own privacy page.'}, 409)
+                store.add_event('draft', f"{'Letter drafted' if row['email'] else 'Form sheet written'} for {item['name']}", broker=item['broker'], ref=item['ref'])
+                return self._json(item)
             if path == '/api/forms':
                 made = engine.draft_forms(int(body.get('limit') or 10), body.get('kind', ''), body.get('match', ''))
                 for item in made:

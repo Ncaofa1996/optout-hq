@@ -5,7 +5,7 @@ const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 const STATE = {
   view: 'dashboard',
   overview: null,
-  filters: { q: '', status: '', type: '', page: 1 },
+  filters: { q: '', status: '', type: '', group: '', page: 1 },
   dir: { q: '', type: '', page: 1 },
   scan: null,
   optery: null,
@@ -13,6 +13,9 @@ const STATE = {
   active: null,
   newPerson: false,
   pollTimer: null,
+  openGroup: null,      // the group of steps that is unfolded; null means the first one
+  openMore: false,
+  opened: new Set(),    // what you opened since the page loaded, so the next button can be "I sent it"
 };
 
 function esc(value) {
@@ -175,11 +178,52 @@ function feedHtml(events) {
 
 function typesHtml(types) {
   return types.map(t => `
-    <div class="pipe-row" style="grid-template-columns:170px 1fr 74px">
+    <div class="pipe-row" style="--name:170px;--end:74px">
       <span>${esc(t.label)}</span>
       <div class="pipe-track"><div class="pipe-fill" style="width:${(100 * t.total / Math.max(1, ...types.map(x => x.total))).toFixed(1)}%;background:#22a06b"></div></div>
       <span class="right muted">${t.resolved}/${t.total}</span>
     </div>`).join('');
+}
+
+function scanHtml() {
+  const scan = STATE.scan || {};
+  if (!scan.running) return '';
+  const done = scan.total ? Math.round(100 * scan.done / scan.total) : 0;
+  return `<div class="card scan-card" style="margin-bottom:18px">
+    <b>Scanning${scan.person ? ' for ' + esc(scan.person) : ''}</b>
+    <span class="muted">${esc(scan.current || '')}</span>
+    <div class="progress"><div style="width:${done}%"></div></div>
+    <span class="muted nowrap">${scan.done}/${scan.total}</span>
+  </div>`;
+}
+
+function resultHtml(status, count, label, hint, tone, group) {
+  return `<button class="card kpi ${tone ? 'tone-' + tone : ''}" data-act="show-list" data-status="${esc(status)}" data-group="${esc(group || '')}" ${count ? '' : 'disabled'}>
+    <span class="n">${count}</span><span class="l">${esc(label)}</span><span class="hint">${esc(hint)}</span></button>`;
+}
+
+/* The steps come from steps.py, in order. The open group has the one filled button in view. */
+function nextHtml(o) {
+  const groups = o.next || [];
+  if (!groups.length) {
+    return `<div class="card empty"><b>Nothing needs you right now</b>${o.kpis.in_progress
+      ? `${o.kpis.in_progress} broker${o.kpis.in_progress === 1 ? '' : 's'} still to answer${o.next_due ? '. The next reply is due ' + esc(fmtDate(o.next_due)) : ''}.`
+      : 'You have no requests waiting for an answer.'}</div>`;
+  }
+  const open = groups.some(g => g.key === STATE.openGroup) ? STATE.openGroup : groups[0].key;
+  const main = ' primary';                                 // one group is open at a time, so one is in view
+  return `<div class="next">${groups.map(g => {
+    const many = g.act === 'chase' || !g.items.length;     // one button does the whole group
+    return `<details class="card step" name="next" data-group="${esc(g.key)}" ${g.key === open ? 'open' : ''}>
+      <summary><span class="step-title">${esc(g.title)}</span><span class="count" aria-label="${g.count} broker${g.count === 1 ? '' : 's'}">${g.count}</span></summary>
+      <p class="muted">${esc(g.why)}</p>
+      ${many ? `<button class="btn${main}" data-act="${esc(g.act)}">${esc(g.button)}</button>` : ''}
+      ${g.items.length ? `<ul class="steps">${g.items.map((i, n) => `
+        <li><div><b>${esc(i.name)}</b> ${pill(i.status, i.status_label)}<p class="muted">${esc(i.say)}</p></div>
+          <button class="btn${many ? ' ghost' : (n === 0 ? main : '')}" data-act="open-broker" data-key="${esc(i.key)}" aria-label="${esc((many ? 'Details' : i.button) + ': ' + i.name)}">${esc(many ? 'Details' : i.button)}</button></li>`).join('')}</ul>` : ''}
+      ${g.count > g.items.length && g.items.length ? `<button class="btn ghost" data-act="show-list" data-status="" data-group="${esc(g.key)}">See all ${g.count}</button>` : ''}
+    </details>`;
+  }).join('')}</div>`;
 }
 
 function viewDashboard() {
@@ -194,47 +238,34 @@ function viewDashboard() {
   }
   const k = o.kpis;
   const pct = Math.min(100, 100 * k.requested / Math.max(1, k.sites));
-  const scan = STATE.scan || {};
-  const scanRunning = scan.running;
-  const pctScan = scan.total ? Math.round(100 * scan.done / scan.total) : 0;
   return `
   <div class="page-head spread">
     <div>
-      <h1>Dashboard</h1>
-      <p>${esc(o.profile.name)} &middot; ${esc(o.profile.city || '')}${o.profile.region ? ', ' + esc(o.profile.region) : ''} &middot; ${k.sites} sites in your region's list</p>
+      <h1>What to do next</h1>
+      <p>${esc(o.profile.name)} &middot; ${esc(o.profile.city || '')}${o.profile.region ? ', ' + esc(o.profile.region) : ''}</p>
     </div>
     <div class="row">
       <button class="btn" data-act="run-scan">Run exposure scan</button>
-      <a class="btn primary" href="#/removals" style="text-decoration:none">New removals</a>
+      <a class="btn" href="#/removals">Write letters</a>
     </div>
   </div>
 
-  ${k.review ? `
-  <div class="banner"><div>
-    <b>${k.review} scanned site${k.review === 1 ? ' needs' : 's need'} your review</b>
-    <p>The scan saves a screenshot and a hint. A namesake or a dead page can look like an answer, so only you decide what counts.</p>
-    <button class="btn" data-act="show-review">Review them</button>
-  </div></div>` : ''}
+  <div id="scan-now">${scanHtml()}</div>
+  ${nextHtml(o)}
 
+  <h2 class="part">Results so far</h2>
+  <p class="muted part-note">${k.requested} of ${k.sites} sites asked. These are separate results, so they are never added together.</p>
   <div class="grid kpis">
-    <div class="card kpi"><div class="n">${k.sites}</div><div class="l">Sites tracked</div><div class="hint">${k.people_search} people-search</div></div>
-    <div class="card kpi tone-danger"><div class="n">${k.exposed}</div><div class="l">Exposed</div><div class="hint">${k.scanned} sites scanned</div></div>
-    <div class="card kpi tone-info"><div class="n">${k.in_progress}</div><div class="l">In progress</div><div class="hint">${k.overdue} overdue for a chase</div></div>
-    <div class="card kpi tone-good"><div class="n">${k.verified}</div><div class="l">Verified gone</div><div class="hint">you looked afterwards</div></div>
-    <div class="card kpi tone-info"><div class="n">${k.claimed}</div><div class="l">Broker says removed</div><div class="hint">check to verify</div></div>
-    <div class="card kpi tone-good"><div class="n">${k.no_record}</div><div class="l">No record</div><div class="hint">they hold nothing</div></div>
-    <div class="card kpi tone-warn"><div class="n">${k.drafts}</div><div class="l">Drafts &amp; forms</div><div class="hint">waiting on you</div></div>
+    ${resultHtml('verified', k.verified, 'Verified gone', 'you looked afterwards', 'good')}
+    ${resultHtml('claimed', k.claimed, 'Broker says removed', 'their word only', 'info')}
+    ${resultHtml('no_record', k.no_record, 'No record', 'they say they hold nothing', '')}
+    ${resultHtml('in_progress', k.in_progress, 'Waiting for them', k.overdue ? k.overdue + ' past the deadline' : 'none past the deadline', k.overdue ? 'warn' : '')}
+    ${resultHtml('', k.exposed, 'Listings up', k.scanned + ' sites looked at', k.exposed ? 'danger' : '', 'listed')}
   </div>
 
-  ${scanRunning ? `
-  <div class="card scan-card" style="margin-bottom:18px">
-    <b>Scanning${scan.person ? ' for ' + esc(scan.person) : ''}</b>
-    <span class="muted">${esc(scan.current || '')}</span>
-    <div class="progress"><div style="width:${pctScan}%"></div></div>
-    <span class="muted nowrap">${scan.done}/${scan.total}</span>
-  </div>` : ''}
-
-  <div class="grid" style="grid-template-columns: 1.15fr .85fr; align-items:start">
+  <details class="more" id="more" ${STATE.openMore ? 'open' : ''}>
+  <summary>All numbers and history</summary>
+  <div class="grid two" style="align-items:start">
     <div class="card">
       <div class="spread" style="margin-bottom:4px">
         <h3 style="margin:0;font-size:15px">Removal pipeline</h3>
@@ -266,7 +297,7 @@ function viewDashboard() {
       <h3 style="margin:0;font-size:15px">Optery history (imported from your reports)</h3>
       <button class="btn small primary" data-act="apply-optery">Import into tracking (${op.matched_exposed + op.matched_removed} matches)</button>
     </div>
-    <div class="grid kpis" style="grid-template-columns:repeat(4,minmax(0,1fr));margin-bottom:14px">
+    <div class="grid kpis" style="margin-bottom:14px">
       <div class="card kpi" style="box-shadow:none"><div class="n">${op.progress_update.total_covered}</div><div class="l">Brokers covered ${esc(op.progress_update.date)}</div></div>
       <div class="card kpi tone-good" style="box-shadow:none"><div class="n">${op.progress_update.removed}</div><div class="l">Removed</div><div class="hint">${op.progress_update.not_found} not found</div></div>
       <div class="card kpi tone-info" style="box-shadow:none"><div class="n">${op.progress_update.pending + op.progress_update.in_progress}</div><div class="l">Pending / in progress</div><div class="hint">${op.progress_update.pending} + ${op.progress_update.in_progress}</div></div>
@@ -275,14 +306,15 @@ function viewDashboard() {
     <p class="muted" style="font-size:12px;margin:0 0 8px">Removal report ${esc(op.removal_report.date)}: ${op.removal_report.brokers_removed_or_not_found} removed or not found, ${op.removal_report.screenshot_pairs} screenshot pairs.
       Exposure report ${esc(op.exposure_report.date)} (${esc(op.exposure_report.plan)}): ${op.matched_exposed} of ${op.exposure_report.items.length} exposed profiles matched a broker in this list.</p>
     <div class="row" style="gap:6px">${op.exposed_items.map(i => `<span class="pill ${i.broker ? 'exposed' : ''}" title="${esc(i.tier)}${i.broker ? '' : ' (not in this list)'}">${esc(i.name)}</span>`).join('')}</div>
-  </div>` : ''}`;
+  </div>` : ''}
+  </details>`;
 }
 
 /* ---------- exposure report ---------- */
 
 async function viewExposure() {
   const f = STATE.filters;
-  const query = new URLSearchParams({ q: f.q, status: f.status, type: f.type, page: f.page, size: 50 });
+  const query = new URLSearchParams({ q: f.q, status: f.status, type: f.type, group: f.group, page: f.page, size: 50 });
   const data = await api('/api/brokers?' + query.toString());
   const o = STATE.overview;
   const proofs = await api('/api/proofs');
@@ -302,11 +334,11 @@ async function viewExposure() {
   const rows = data.rows.map(r => `
     <tr class="clickable" data-key="${esc(r.key)}">
       <td class="name-cell"><b>${esc(r.name)}</b><small>${esc(r.website || '').split(';')[0].replace(/^https?:\/\//, '')}</small></td>
-      <td>${esc(r.type)}</td>
-      <td>${pill(r.status, r.status_label)}</td>
-      <td class="muted">${esc((r.ways || []).join(', '))}</td>
-      <td class="muted nowrap">${r.sent_at ? esc(fmtDate(r.sent_at)) : ''}</td>
-      <td class="right"><button class="btn small" data-act="open-broker" data-key="${esc(r.key)}">Open</button></td>
+      <td data-label="Category">${esc(r.type)}</td>
+      <td data-label="Status">${pill(r.status, r.status_label)}</td>
+      <td class="muted" data-label="Method">${esc((r.ways || []).join(', '))}</td>
+      <td class="muted nowrap" data-label="Sent">${r.sent_at ? esc(fmtDate(r.sent_at)) : ''}</td>
+      <td class="right"><button class="btn small" data-act="open-broker" data-key="${esc(r.key)}" aria-label="Open ${esc(r.name)}">Open</button></td>
     </tr>`).join('');
   const pages = Math.max(1, Math.ceil(data.total / data.size));
   return `
@@ -335,6 +367,7 @@ async function viewExposure() {
       <select id="f-type">${[''].concat(types).map(t => `<option value="${esc(t)}" ${t === f.type ? 'selected' : ''}>${t ? esc(t) : 'Any category'}</option>`).join('')}</select>
       <button class="btn" data-act="apply-filters">Filter</button>
       <span class="muted">${data.total} sites</span>
+      ${f.group ? `<button class="btn small" data-act="apply-filters">Showing: ${esc(((o.next || []).find(g => g.key === f.group) || {}).title || 'one step only')}. Show all</button>` : ''}
     </div>
   </div>
   <div class="card" style="padding:0">
@@ -378,11 +411,11 @@ async function viewRemovals() {
           <div class="meta">${esc(r.type)} &middot; ${esc(r.ref)} &middot; ${isForm ? 'form sheet' : 'email letter'} &middot; ${esc((r.ways || []).join(', '))}</div>
         </div>
         <div class="row">
-          <a class="btn small" target="_blank" rel="noopener" href="${esc(r.rights_url || r.website || '#')}">Open broker page</a>
+          <a class="btn small" target="_blank" rel="noopener" href="${esc(r.privacy_url || '#')}">Open broker page</a>
           ${to && !isForm ? `<a class="btn small primary" target="_blank" rel="noopener" href="${esc(gmail)}">Open in Gmail</a>
           <a class="btn small" href="${esc(mailto)}">Mail app</a>` : ''}
           <button class="btn small" data-act="copy" data-key="${esc(r.key)}">Copy letter</button>
-          <button class="btn small primary" data-act="mark-sent" data-ref="${esc(r.ref)}" data-name="${esc(r.name)}">Mark sent</button>
+          <button class="btn small" data-act="mark-sent" data-ref="${esc(r.ref)}" data-name="${esc(r.name)}">Mark sent</button>
         </div>
       </div>
       ${r.subject ? `<div class="muted" style="font-size:12px;margin-bottom:6px"><b>Subject:</b> ${esc(r.subject)}</div>` : ''}
@@ -407,7 +440,7 @@ async function viewRemovals() {
         </div>
         <div class="row">
           <a class="btn small primary" target="_blank" rel="noopener" href="${esc(gmail)}">Open in Gmail</a>
-          <button class="btn small primary" data-act="mark-sent" data-ref="${esc(f.name)}" data-name="${esc(f.broker)}">Mark sent</button>
+          <button class="btn small" data-act="mark-sent" data-ref="${esc(f.name)}" data-name="${esc(f.broker)}">Mark sent</button>
         </div>
       </div>
       ${f.subject ? `<div class="muted" style="font-size:12px;margin-bottom:6px"><b>Subject:</b> ${esc(f.subject)}</div>` : ''}
@@ -430,7 +463,7 @@ async function viewRemovals() {
     </div>
   </div>` : ''}
 
-  <div class="grid" style="grid-template-columns: 1fr 1fr">
+  <div class="grid two">
     <div class="card">
       <h3 style="margin:0 0 4px;font-size:15px">Draft email letters</h3>
       <p class="muted" style="margin:0 0 12px;font-size:13px">Brokers that take a privacy request by email. The engine writes the legal letter, filled in with your profile.</p>
@@ -492,10 +525,11 @@ async function viewBrokers() {
   const rows = data.rows.map(r => `
     <tr class="clickable" data-key="${esc(r.key)}">
       <td class="name-cell"><b>${esc(r.name)}</b><small>${esc(r.key)}</small></td>
-      <td>${esc(r.type)}</td>
-      <td class="muted">${esc((r.ways || []).join(', '))}</td>
-      <td>${r.email ? `<span class="muted">${esc(r.email)}</span>` : '<span class="muted">form only</span>'}</td>
-      <td>${pill(r.status, r.status_label)}</td>
+      <td data-label="Category">${esc(r.type)}</td>
+      <td class="muted" data-label="How">${esc((r.ways || []).join(', '))}</td>
+      <td data-label="Email">${r.email ? `<span class="muted">${esc(r.email)}</span>` : '<span class="muted">form only</span>'}</td>
+      <td data-label="Status">${pill(r.status, r.status_label)}</td>
+      <td class="right"><button class="btn small" data-act="open-broker" data-key="${esc(r.key)}" aria-label="Open ${esc(r.name)}">Open</button></td>
     </tr>`).join('');
   const pages = Math.max(1, Math.ceil(data.total / data.size));
   return `
@@ -512,8 +546,8 @@ async function viewBrokers() {
   </div>
   <div class="card" style="padding:0">
     <div class="table-wrap"><table class="list">
-      <thead><tr><th>Broker</th><th>Category</th><th>How to opt out</th><th>Email</th><th>Status</th></tr></thead>
-      <tbody>${rows || '<tr><td colspan="5"><div class="empty"><b>Nothing matches</b>Try another word.</div></td></tr>'}</tbody>
+      <thead><tr><th>Broker</th><th>Category</th><th>How to opt out</th><th>Email</th><th>Status</th><th></th></tr></thead>
+      <tbody>${rows || '<tr><td colspan="6"><div class="empty"><b>Nothing matches</b>Try another word.</div></td></tr>'}</tbody>
     </table></div>
   </div>
   <div class="row" style="justify-content:center;margin-top:16px">
@@ -528,7 +562,7 @@ async function viewBrokers() {
       <h3 style="margin:0;font-size:15px">How this list compares with EasyOptOuts</h3>
       <span class="muted" style="font-size:12px">${esc(cov.source)}</span>
     </div>
-    <div class="grid kpis" style="grid-template-columns:repeat(4,minmax(0,1fr));margin-bottom:14px">
+    <div class="grid kpis" style="margin-bottom:14px">
       <div class="card kpi" style="box-shadow:none"><div class="n">${cov.easyoptouts_total}</div><div class="l">Sites EasyOptOuts lists</div></div>
       <div class="card kpi tone-good" style="box-shadow:none"><div class="n">${cov.covered_count}</div><div class="l">Also in your list</div><div class="hint">${cov.overlap_pct}% overlap</div></div>
       <div class="card kpi tone-warn" style="box-shadow:none"><div class="n">${cov.missing_count}</div><div class="l">Only on their list</div></div>
@@ -547,7 +581,7 @@ async function viewBrokers() {
       <h3 style="margin:0;font-size:15px">How this list compares with Optery's public directory</h3>
       <span class="muted" style="font-size:12px">${esc(cov.optery.source)}</span>
     </div>
-    <div class="grid kpis" style="grid-template-columns:repeat(4,minmax(0,1fr));margin-bottom:12px">
+    <div class="grid kpis" style="margin-bottom:12px">
       <div class="card kpi" style="box-shadow:none"><div class="n">${cov.optery.total}</div><div class="l">Profiles Optery lists</div></div>
       <div class="card kpi tone-good" style="box-shadow:none"><div class="n">${cov.optery.matched_count}</div><div class="l">Also in your list</div><div class="hint">${cov.optery.overlap_pct}% overlap</div></div>
       <div class="card kpi tone-warn" style="box-shadow:none"><div class="n">${cov.optery.only_theirs_count}</div><div class="l">Only in theirs</div></div>
@@ -569,7 +603,7 @@ async function viewBrokers() {
       <h3 style="margin:0;font-size:15px">How this list compares with DeleteMe</h3>
       <span class="muted" style="font-size:12px">${esc(cov.deleteme.source)}</span>
     </div>
-    <div class="grid kpis" style="grid-template-columns:repeat(4,minmax(0,1fr));margin-bottom:12px">
+    <div class="grid kpis" style="margin-bottom:12px">
       <div class="card kpi" style="box-shadow:none"><div class="n">${cov.deleteme.total}</div><div class="l">Domains DeleteMe lists</div></div>
       <div class="card kpi tone-good" style="box-shadow:none"><div class="n">${cov.deleteme.covered_count}</div><div class="l">Also in your list</div><div class="hint">${cov.deleteme.overlap_pct}% overlap</div></div>
       <div class="card kpi tone-warn" style="box-shadow:none"><div class="n">${cov.deleteme.missing_count}</div><div class="l">Only on their list</div></div>
@@ -614,6 +648,50 @@ async function viewBrokers() {
 
 /* ---------- broker drawer ---------- */
 
+function mailLinks(to, subject, body) {
+  const parts = '&su=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body);
+  return {
+    gmail: 'https://mail.google.com/mail/?view=cm&fs=1&to=' + encodeURIComponent(to) + parts,
+    app: 'mailto:' + encodeURIComponent(to) + '?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body),
+  };
+}
+
+/* The one main button for this broker. After you open the letter, form or page, the button after it takes over. */
+function stepHtml(r) {
+  const s = r.step;
+  const mark = r.key + ':' + s.act + ':' + (s.letter ? s.letter.name : r.ref || '');
+  const done = STATE.opened.has(mark);
+  const link = (url, text) => `<a class="btn ${done ? '' : 'primary'}" target="_blank" rel="noopener noreferrer" href="${esc(url)}" data-opened="${esc(mark)}">${esc(text)}</a>`;
+  const letter = s.letter || { to: r.email, subject: r.subject, body: r.body, name: r.ref };
+  const sent = text => `<button class="btn ${done || (s.act === 'form' && !s.url) ? 'primary' : ''}" data-act="mark-sent" data-ref="${esc(letter.name)}" data-name="${esc(r.name)}">${text}</button>`;
+  let buttons = '';
+  let after = '';
+  if (s.act === 'compose') {
+    const mail = mailLinks(letter.to || '', letter.subject || '', letter.body || '');
+    buttons = `${link(mail.gmail, 'Open in Gmail')}${sent('I sent it')}
+      <a class="btn ghost" href="${esc(mail.app)}" data-opened="${esc(mark)}">Mail app</a><button class="btn ghost" data-act="copy-letter">Copy</button>`;
+    after = `<p class="muted" style="margin:12px 0 4px"><b>To:</b> ${esc(letter.to)}<br><b>Subject:</b> ${esc(letter.subject)}</p><pre>${esc(letter.body)}</pre>`;
+  } else if (s.act === 'form') {
+    buttons = `${s.url ? link(s.url, 'Open their form') : ''}${sent('I submitted it')}<button class="btn ghost" data-act="copy-letter">Copy</button>`;
+    after = `<pre>${esc(letter.body)}</pre>`;
+  } else if (s.act === 'look') {
+    buttons = s.url ? link(s.url, s.button) : '';
+    after = `<p style="margin:14px 0 8px"><b>What did you see?</b></p>${verdictHtml(r)}`;
+  } else if (s.act === 'page') buttons = link(s.url, s.button);
+  else if (s.act === 'start' || s.act === 'chase') buttons = `<button class="btn primary" data-act="${s.act}" data-key="${esc(r.key)}">${esc(s.button)}</button>`;
+  else if (s.act === 'consent') buttons = `<a class="btn primary" href="#/removals">${esc(s.button)}</a>`;
+  else if (s.act === 'reply') buttons = `<button class="btn primary" data-act="go-reply">Paste their reply</button>`;
+  return `<section class="step-card ${s.group ? '' : 'calm'}" aria-label="Next step">
+    <div class="section-title">${s.group ? 'Next step' : (s.act ? 'If you want to' : 'Nothing to do')}</div>
+    <p>${esc(s.say)}</p>
+    ${buttons ? `<div class="row">${buttons}</div>` : ''}${after}</section>`;
+}
+
+function verdictHtml(r) {
+  const button = (verdict, text, tone) => `<button class="btn small ${tone}" data-act="verdict" data-key="${esc(r.key)}" data-verdict="${verdict}">${text}</button>`;
+  return `<div class="row">${button('found', 'Found listing', 'danger')}${button('clear', 'Not found', '')}${button('reappeared', 'Reappeared', 'danger')}</div>`;
+}
+
 async function openBroker(key) {
   STATE.drawerKey = key;
   const r = await api('/api/broker?key=' + encodeURIComponent(key));
@@ -626,20 +704,21 @@ async function openBroker(key) {
     </div>`).join('');
   const logs = (r.log || []).slice().reverse().map(l => `<li>${esc(typeof l === 'string' ? l : (l.text || ''))}</li>`).join('');
   $('#drawer').innerHTML = `
-    <div class="drawer">
+    <div class="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-name">
       <div class="spread">
         <div>
-          <h2>${esc(r.name)}</h2>
+          <h2 id="drawer-name" tabindex="-1">${esc(r.name)}</h2>
           <div class="sub">${esc(r.type)} &middot; ${esc(r.key)}</div>
         </div>
         <button class="btn ghost" data-act="close-drawer">Close</button>
       </div>
       <div class="row" style="margin-bottom:8px">${pill(r.status, r.status_label)}
         <span class="muted">${esc(r.words || '')}</span></div>
+      ${stepHtml(r)}
 
       <dl class="kv">
         <dt>Website</dt><dd>${r.website ? esc(r.website.split(';')[0]) : '--'}</dd>
-        <dt>Privacy page</dt><dd>${r.rights_url ? `<a href="${esc(r.rights_url)}" target="_blank" rel="noopener">${esc(r.rights_url)}</a>` : '--'}</dd>
+        <dt>Privacy page</dt><dd>${r.privacy_url ? `<a href="${esc(r.privacy_url)}" target="_blank" rel="noopener noreferrer">${esc(r.privacy_url)}</a>` : '--'}</dd>
         <dt>Email</dt><dd>${r.email ? esc(r.email) : '<span class="muted">none, web form only</span>'}</dd>
         <dt>How to opt out</dt><dd>${esc((r.ways || []).join(', '))}</dd>
         <dt>Request</dt><dd>${r.ref ? esc(r.ref) : '--'}${r.sent_at ? ' &middot; sent ' + esc(fmtDate(r.sent_at)) : ''}${r.due_at ? ' &middot; reply due ' + esc(fmtDate(r.due_at)) : ''}</dd>
@@ -648,27 +727,18 @@ async function openBroker(key) {
       </dl>
 
       <div class="row">
-        ${r.search_url ? `<a class="btn" href="${esc(r.search_url)}" target="_blank" rel="noopener">Open search results</a>` : ''}
+        ${r.search_url && r.step.act !== 'look' ? `<a class="btn" href="${esc(r.search_url)}" target="_blank" rel="noopener">Open search results</a>` : ''}
         <button class="btn" data-act="shot" data-key="${esc(r.key)}">Capture screenshot</button>
       </div>
       ${r.search_url ? `<p class="muted" style="font-size:11px;margin:8px 0 0">Search links are best effort: brokers change them. If it fails, search the broker's own site.</p>` : ''}
 
-      <div class="section-title">${r.status === 'claimed' ? 'Is it really gone? Look at the listing, then choose' : 'Exposure verdict: what did you see?'}</div>
-      <div class="row">
-        <button class="btn small danger" data-act="verdict" data-key="${esc(r.key)}" data-verdict="found">Found listing</button>
-        <button class="btn small" data-act="verdict" data-key="${esc(r.key)}" data-verdict="clear">Not found</button>
-        <button class="btn small danger" data-act="verdict" data-key="${esc(r.key)}" data-verdict="reappeared">Reappeared</button>
-      </div>
+      ${r.step.act !== 'look' ? `
+      <div class="section-title">Looked yourself? Record what you saw</div>
+      ${verdictHtml(r)}` : ''}
 
-      ${r.subject || r.body ? `
-      <div class="section-title">Letter written for ${esc(r.name)}</div>
-      ${r.subject ? `<div class="muted" style="font-size:12px;margin-bottom:6px"><b>Subject:</b> ${esc(r.subject)}</div>` : ''}
-      <pre style="margin:0;padding:12px;background:#f8fafc;border:1px solid var(--line);border-radius:10px;font:12px/1.5 ui-monospace,Menlo,monospace;white-space:pre-wrap;max-height:240px;overflow:auto">${esc(r.body || '')}</pre>` : ''}
-
-      ${r.ref && ['draft', 'form_ready'].indexOf(r.status) >= 0 ? `
-      <div class="row" style="margin-top:14px">
-        <button class="btn primary" data-act="mark-sent" data-ref="${esc(r.ref)}" data-name="${esc(r.name)}">Mark sent</button>
-      </div>` : ''}
+      ${r.body && ['compose', 'form'].indexOf(r.step.act) < 0 ? `
+      <details class="more"><summary>The letter for ${esc(r.name)}</summary>
+      <p class="muted"><b>Subject:</b> ${esc(r.subject || '')}</p><pre>${esc(r.body)}</pre></details>` : ''}
 
       <div class="section-title">Proof</div>
       <div class="row">
@@ -710,10 +780,21 @@ async function openBroker(key) {
         <button class="btn small danger" data-act="skip" data-text="${esc(r.name)}">Skip broker</button>
       </div>
     </div>`;
+  STATE.letter = r.step.letter || r;
   $('#drawer').classList.remove('hidden');
+  $('main').inert = $('.topbar').inert = true;      // the keyboard stays in the panel
+  $('#drawer-name').focus();
 }
 
-function closeDrawer() { $('#drawer').classList.add('hidden'); $('#drawer').innerHTML = ''; }
+function closeDrawer() {
+  if ($('#drawer').classList.contains('hidden')) return;
+  $('#drawer').classList.add('hidden');
+  $('#drawer').innerHTML = '';
+  $('main').inert = $('.topbar').inert = false;
+  const from = $$('#view [data-act="open-broker"]').find(b => b.dataset.key === STATE.drawerKey);
+  STATE.drawerKey = null;
+  if (from) from.focus();
+}
 
 /* ---------- routing / reload ---------- */
 
@@ -732,8 +813,8 @@ async function reload() {
         clearInterval(STATE.pollTimer); STATE.pollTimer = null;
         toast(`Scan finished: ${STATE.scan.done} site(s) need your review, ${STATE.scan.blocked} blocked.`);
         await reload();
-      } else if (STATE.view === 'dashboard') {
-        render();
+      } else if ($('#scan-now')) {
+        $('#scan-now').innerHTML = scanHtml();      // not the whole page: you may be reading or typing
       }
     }, 1500);
   }
@@ -754,12 +835,14 @@ function route() {
   STATE.view = ['dashboard', 'exposure', 'removals', 'brokers'].indexOf(hash) >= 0 ? hash : 'dashboard';
   STATE.filters.page = 1;
   STATE.dir.page = 1;
+  closeDrawer();
   render();
 }
 
 /* ---------- actions ---------- */
 
 async function act(name, node, ev) {
+  const label = node.textContent;
   try {
     if (name === 'open-profile') return openProfile();
     if (name === 'new-person') return openProfile('new');
@@ -772,12 +855,25 @@ async function act(name, node, ev) {
     if (name === 'save-profile') return saveProfile();
     if (name === 'close-drawer') return closeDrawer();
     if (name === 'open-broker') return openBroker(node.dataset.key);
-    if (name === 'show-review') {
-      STATE.filters = { q: '', status: 'review', type: '', page: 1 };
-      if (STATE.view === 'exposure') return render();
+    if (name === 'show-list') {
+      STATE.filters = { q: '', status: node.dataset.status, type: '', group: node.dataset.group, page: 1 };
       location.hash = '#/exposure';
       return;
     }
+    if (name === 'batch') {
+      if (!STATE.overview.consent) { location.hash = '#/removals'; return; }
+      const res = await api('/api/letters', { limit: 5, kind: 'people-search' });
+      STATE.openGroup = null;
+      toast(res.count ? `Wrote ${res.count} letter(s). Read and send each one.` : 'No new letters to write.');
+      return reload();
+    }
+    if (name === 'start') {
+      await api('/api/start', { key: node.dataset.key });
+      toast('Written. Read it, then send it yourself.');
+      await reload();
+      return openBroker(node.dataset.key);
+    }
+    if (name === 'go-reply') return $('#reply-text').focus();
     if (name === 'accept-consent') {
       await api('/api/consent', {});
       toast('Drafting enabled.');
@@ -810,6 +906,10 @@ async function act(name, node, ev) {
       await api('/api/sent', { refs: boxes.map(b => b.value), confirmed: boxes.length });
       toast(`Marked ${boxes.length} as sent.`);
       return reload();
+    }
+    if (name === 'copy-letter') {
+      await navigator.clipboard.writeText(`${STATE.letter.subject || ''}\n\n${STATE.letter.body || ''}`);
+      return toast('Copied.');
     }
     if (name === 'copy') {
       const r = await api('/api/broker?key=' + encodeURIComponent(node.dataset.key));
@@ -906,7 +1006,7 @@ async function act(name, node, ev) {
     if (name === 'apply-filters') {
       STATE.filters = {
         q: $('#f-q').value.trim(), status: $('#f-status').value, type: $('#f-type').value,
-        page: 1,
+        group: '', page: 1,
       };
       return render();
     }
@@ -918,8 +1018,7 @@ async function act(name, node, ev) {
     if (name === 'dir-page') { STATE.dir.page = +node.dataset.page; return render(); }
   } catch (problem) {
     toast(problem.message || String(problem), true);
-    node.disabled = false;
-    node.textContent = node.dataset.act;
+    if (node.tagName === 'BUTTON') { node.disabled = false; node.textContent = label; }
   }
 }
 
@@ -933,7 +1032,22 @@ document.addEventListener('change', (ev) => {
   }
 });
 
+document.addEventListener('toggle', (ev) => {
+  if (ev.target.id === 'more') STATE.openMore = ev.target.open;
+  if (ev.target.classList.contains('step') && ev.target.open) {
+    // the first group is only remembered as "the first", so more pressing work can still take its place
+    STATE.openGroup = ev.target === $('.step') ? null : ev.target.dataset.group;
+  }
+}, true);
+
 document.addEventListener('click', (ev) => {
+  const opened = ev.target.closest('[data-opened]');
+  if (opened) {                  // the link opens as usual; then "I sent it" becomes the main button
+    STATE.opened.add(opened.dataset.opened);
+    const key = STATE.drawerKey;
+    setTimeout(() => { if (key && STATE.drawerKey === key && !($('#reply-text') || {}).value) openBroker(key); }, 300);
+    return;
+  }
   const target = ev.target.closest('[data-act]');
   if (target) { ev.preventDefault(); act(target.dataset.act, target, ev); return; }
   const row = ev.target.closest('tr.clickable');
@@ -944,7 +1058,7 @@ document.addEventListener('click', (ev) => {
 document.addEventListener('keydown', (ev) => {
   if (ev.key === 'Escape') { closeDrawer(); closeModal(); }
   if (ev.key === 'Enter' && ev.target.id === 'f-q') {
-    STATE.filters = { q: ev.target.value.trim(), status: $('#f-status').value, type: $('#f-type').value, page: 1 };
+    STATE.filters = { q: ev.target.value.trim(), status: $('#f-status').value, type: $('#f-type').value, group: '', page: 1 };
     render();
   }
   if (ev.key === 'Enter' && ev.target.id === 'd-q') {

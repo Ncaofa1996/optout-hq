@@ -1,0 +1,147 @@
+"""One clear next step for every broker, and a short list in the right order."""
+
+import time
+from pathlib import Path
+
+import app
+import engine
+import mcp_server
+import steps
+import store
+from tests.base import Case, Web
+
+
+def row(status='new', **more):
+    return {'key': 'a', 'name': 'A', 'status': status, 'status_label': status, 'state': '', 'type': 'people-search', 'email': 'p@a.example',
+            'rights_url': 'https://a.example/privacy', 'website': 'a.example', 'search_url': '', 'ref': None, 'reminded': 0,
+            'overdue': False, 'due_at': 0, 'verdict_by': None, 'suggestion': None, **more}
+
+
+def listed(rows, **more):
+    for one in rows:
+        one['step'] = steps.next_step(one)
+    return [g['key'] for g in steps.next_groups(rows, **more)]
+
+
+class OneStepPerBroker(Case):
+    def test_every_status_has_a_step_or_a_reason(self):
+        groups = {key for key, _, _ in steps.GROUPS}
+        for status in app.STATUS_META:
+            with self.subTest(status=status):
+                step = steps.next_step(row(status))
+                self.assertTrue(step['say'])
+                self.assertIn(step['group'], groups | {None})
+                self.assertEqual(bool(step['act']), bool(step['button']))
+
+    def test_what_each_status_asks_for(self):
+        overdue = {'overdue': True, 'due_at': 1}
+        for one, expected in (
+                (row('draft'), ('ready', 'compose')), (row('form_ready'), ('ready', 'form')), (row('review'), ('review', 'look')),
+                (row('exposed'), ('listed', 'start')), (row('still_listed', ref='r'), ('listed', 'page')),
+                (row('reappeared', ref='r'), ('listed', 'page')), (row('reappeared'), ('listed', 'start')),
+                (row('claimed'), ('check', 'look')), (row('claimed', type='advertising'), (None, '')),
+                (row('in_progress'), (None, '')), (row('in_progress', **overdue), ('overdue', 'chase')),
+                (row('in_progress', reminded=1, **overdue), ('stuck', 'reply')), (row('in_progress', state='form_blocked'), ('stuck', 'page')),
+                (row('refused'), ('stuck', 'page')), (row('bounced'), ('stuck', 'page')), (row('id_wall'), ('stuck', 'page')),
+                (row('verified'), (None, '')), (row('opted_out'), (None, '')), (row('skipped'), (None, ''))):
+            with self.subTest(status=one['status'], overdue=one['overdue']):
+                step = steps.next_step(one)
+                self.assertEqual((step['group'], step['act']), expected)
+
+    def test_a_written_follow_up_comes_first(self):
+        step = steps.next_step(row('refused', ref='r'), letter={'label': 'reminder'})
+        self.assertEqual((step['group'], step['act']), ('followup', 'compose'))
+        self.assertIsNone(steps.next_step(row('skipped'), letter={'label': 'reminder'})['group'])
+
+    def test_an_assistants_report_is_looked_at_first(self):
+        self.assertEqual(steps.next_step(row('exposed', verdict_by='assistant'))['act'], 'look')
+
+    def test_no_letter_before_the_sharing_notice(self):
+        self.assertEqual(steps.next_step(row('exposed'), consent=False)['act'], 'consent')
+
+    def test_only_ordinary_secure_links(self):
+        for text, expected in (('a.example;b.example', 'https://a.example'), ('http://a.example/x', 'https://a.example/x'),
+                               ('javascript:alert(1)', ''), ('javascript:a.b', ''), ('data:text/html,x', ''), ('', ''), (None, ''), ('none known', '')):
+            with self.subTest(text=text):
+                self.assertEqual(steps.web_address(text), expected)
+
+
+class TheOrder(Case):
+    def test_most_pressing_first(self):
+        rows = [row('new', search_url='https://a.example/s'), row('refused'), row('claimed'), row('review'), row('exposed'),
+                row('draft'), row('in_progress', overdue=True, due_at=1)]
+        self.assertEqual(listed(rows, scanned=False), ['overdue', 'ready', 'listed', 'review', 'check', 'stuck', 'scan'])
+
+    def test_no_new_letters_while_some_wait(self):
+        self.assertEqual(listed([row('new')]), ['batch'])
+        self.assertEqual(listed([row('new'), row('draft')]), ['ready'])
+
+    def test_the_count_is_the_whole_group(self):
+        rows = [row('draft', key=str(n)) for n in range(9)]
+        listed(rows)
+        group = steps.next_groups(rows)[0]
+        self.assertEqual((group['count'], len(group['items'])), (9, steps.SHOWN))
+
+
+class OnRealRequests(Web):
+    def setUp(self):
+        super().setUp()
+        self.person()
+
+    def post(self, path, body):
+        return self.ask('POST', path, body, self.page_headers())
+
+    def test_start_writes_to_exactly_one_broker(self):
+        key = next(r['key'] for r in app.collect()[1] if r['type'] == 'people-search' and r['email'])
+        self.assertEqual(self.post('/api/start', {'key': key})[0], 409)          # the notice comes first
+        engine.give_consent()
+        self.assertEqual(self.post('/api/start', {'key': key})[0], 200)
+        self.assertEqual([r['key'] for r in app.collect()[1] if r['ref']], [key])
+        self.assertEqual(self.row(key)['status'], 'draft')
+        self.assertEqual(self.post('/api/start', {'key': key})[0], 409)          # never twice
+        self.assertEqual(self.post('/api/start', {'key': 'nobody'})[0], 404)
+
+    def test_overdue_then_reminder_then_silence(self):
+        made = self.sent_letter()
+        key = made['broker']
+        self.assertIsNone(self.row(key)['step']['group'])
+
+        def past():
+            state = engine.load()
+            state['requests'][made['ref']]['due_at'] = time.time() - 86400
+            engine.save(state)
+        past()
+        self.assertEqual(self.row(key)['step']['act'], 'chase')
+        self.assertEqual(self.post('/api/chase', {})[1]['reminders'], 1)
+        step = self.ask('GET', '/api/broker?key=' + key)[1]['step']
+        self.assertEqual((step['group'], step['letter']['label']), ('followup', 'reminder'))
+        self.assertEqual(self.post('/api/sent', {'refs': [step['letter']['name']], 'confirmed': 1})[0], 200)
+        past()
+        self.assertEqual(self.row(key)['step']['act'], 'reply')
+
+    def test_a_form_that_became_the_way_on_is_not_hidden(self):
+        made = self.sent_letter()
+        state = engine.load()
+        state['requests'][made['ref']].update(state='form', via='form')
+        engine.save(state)
+        row = self.row(made['broker'])
+        self.assertEqual((row['status'], row['step']['group']), ('form_ready', 'ready'))
+
+    def test_dashboard_and_list_agree(self):
+        self.sent_letter()
+        for r in [r for r in app.collect()[1] if r['status'] == 'new'][:6]:
+            store.set_verdict(r['key'], 'found')
+        groups = {g['key']: g['count'] for g in self.ask('GET', '/api/overview')[1]['next']}
+        self.assertEqual(groups['listed'], 6)
+        self.assertEqual(self.ask('GET', '/api/brokers?group=listed')[1]['total'], 6)
+
+    def test_a_scan_is_offered_once_and_not_while_one_runs(self):
+        first = [g['key'] for g in app.overview()['next']]
+        self.assertEqual(first, ['scan', 'batch'])
+        self.scan()
+        self.assertNotIn('scan', [g['key'] for g in app.overview()['next']])
+
+
+class TheAssistantGetsNoNewPower(Case):
+    def test_start_is_only_in_the_browser(self):
+        self.assertNotIn('start_request', Path(mcp_server.__file__).read_text())
