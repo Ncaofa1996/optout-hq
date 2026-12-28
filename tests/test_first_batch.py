@@ -21,7 +21,7 @@ class TheList(Case):
             with self.subTest(site=site['id']):
                 self.assertEqual(steps.web_address(site['url']), site['url'])
                 self.assertLessEqual(set(site['brokers']), keys)
-                self.assertTrue(site['expect'])
+                self.assertTrue(site['expect'] and site['asks'])
                 self.assertIn(site['reached'], first_batch.REACHED)
         self.assertLessEqual(set(first_batch.REPORTED), keys)
 
@@ -152,6 +152,20 @@ class YourOwnChecks(Web):
         for days, old in ((1, False), (first_batch.STALE_DAYS + 1, True)):
             listed = first_batch.checklist(engine.profile(), [], {}, tested + days * first_batch.DAY)
             self.assertEqual(listed['sites'][0]['test']['old'], old)
+
+    def test_a_page_left_open_on_another_person_cannot_write(self):
+        first = app.people.active()
+        self.person('Bob Smith')
+        for body in ({'note': 'for Ann'}, {'result': 'works'}):
+            self.assertEqual(self.save(site='spokeo', person=first, **body), 409)
+        self.assertEqual((self.seen()['checked'], self.site()['note']), (0, ''))
+        self.assertEqual(self.save(site='spokeo', person=app.people.active(), note='for Bob'), 200)
+
+    def test_what_must_not_be_folded_away(self):
+        page = (Path(app.__file__).parent / 'static' / 'app.js').read_text()
+        card = page[page.index('<li class="card site'):page.index("more(s, 'record'")]
+        for text in ('They ask for', 'was not in their list of states', 'does not mean your request failed', 'This is their word'):
+            self.assertIn(text, card)
 
     def test_the_projects_test_is_a_full_record(self):
         text = (Path(app.__file__).parent / first_batch.RECORD).read_text()

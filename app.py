@@ -679,6 +679,9 @@ class Handler(BaseHTTPRequestHandler):
                 site, result, note = first_batch.BY_ID.get(body.get('site')), body.get('result'), body.get('note')
                 if not site:
                     return self._json({'error': 'unknown site'}, 404)
+                # notes save by themselves, so a page left open on another person must not write here
+                if 'person' in body and body['person'] != people.active():
+                    return self._json({'error': 'Another person is selected now. Reload the page.'}, 409)
                 if note is not None and (not isinstance(note, str) or len(note) > first_batch.NOTE_LIMIT):
                     return self._json({'error': f'A note can have up to {first_batch.NOTE_LIMIT} characters.'}, 400)
                 if result is None:                      # only the note

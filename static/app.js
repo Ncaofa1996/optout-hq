@@ -9,6 +9,7 @@ const STATE = {
   dir: { q: '', type: '', page: 1 },
   history: { page: 1 },
   siteNotes: {},        // notes on the first 15 sites that are typed but not saved
+  folds: new Set(),     // what is unfolded there
   scan: null,
   optery: null,
   people: [],
@@ -121,6 +122,7 @@ async function saveProfile() {
     place: $('#p-place').value,
   };
   const isNew = STATE.newPerson;
+  if (isNew) await saveSiteNotes();
   const data = await api(isNew ? '/api/person' : '/api/profile', body);
   closeModal();
   if (isNew) STATE.siteNotes = {};
@@ -144,10 +146,12 @@ function renderWho(o) {
   const people = STATE.people || [];
   const active = STATE.active;
   const opts = people.map(x => `<option value="${esc(x.slug)}" ${x.slug === active ? 'selected' : ''}>${esc(x.name)}</option>`).join('');
-  const switcher = people.length > 1 ? `<select id="who-switch" title="Switch person" style="min-width:0">${opts}</select>` : '';
+  const switcher = people.length > 1 ? `<select id="who-switch" title="Switch person" aria-label="Switch person">${opts}</select>` : '';
   let who;
   if (!p) {
     who = `<button class="btn small" data-act="open-profile">Set up profile</button>`;
+  } else if (switcher) {             // the menu shows the name already
+    who = `<button class="btn small" data-act="open-profile">Edit</button>`;
   } else {
     const initials = p.name.split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase();
     who = `<span class="avatar">${esc(initials)}</span><span>${esc(p.name)}<br><small>${esc(place(p))}</small></span>
@@ -300,47 +304,87 @@ function pagesHtml(act, page, total, size) {
     : all.map(n => `<button class="btn small" data-act="${act}" data-page="${n}" ${n === page ? 'aria-current="page"' : ''}>${n}</button>`).join('')}</nav>`;
 }
 
-/* The first 15 sites. The person opens each page, in their own browser. */
+/* The first 15 sites. The person opens each page, in their own browser.
+   A card shows what is needed to decide: what the site asks for, and any warning. The rest unfolds. */
 async function viewFirst() {
   const d = await api('/api/first');
   const next = d.sites.find(s => s.due) || d.sites.find(s => s.late);
   const day = text => fmtDate(new Date(text + 'T12:00').getTime() / 1000);
+  const more = (s, part, title, body, open) => {
+    const id = s.id + ':' + part;
+    return `<details class="fold" data-fold="${esc(id)}" ${STATE.folds.has(id) || open ? 'open' : ''}><summary>${title}</summary>${body}</details>`;
+  };
   const card = s => {
     const mark = 'site:' + s.id;
-    const main = next && s.id === next.id && !STATE.opened.has(mark);
+    const isNext = next && s.id === next.id;
     const note = STATE.siteNotes[s.id] === undefined ? s.note : STATE.siteNotes[s.id];     // what you typed survives a redraw
     const asked = ['submitted', 'unclear', 'confirmed'].includes(s.result);
-    const choice = (result, text) => `<button class="btn small ${s.result === result ? 'chosen' : ''}" data-act="site-result" data-site="${esc(s.id)}" data-name="${esc(s.name)}" data-result="${result}" ${asked && result === 'submitted' ? `data-again="${esc(fmtDate(s.submitted_at))}"` : ''} aria-pressed="${s.result === result}">${text}</button>`;
-    return `<li class="card site" id="site-${esc(s.id)}">
-      <div class="spread"><h2>${s.number}. ${esc(s.name)}</h2>
-        ${s.result ? `<span class="pill ${{ works: 'new', submitted: 'draft', unclear: 'draft', confirmed: 'claimed' }[s.result] || 'refused'}">${esc(s.label)}</span>` : '<span class="pill new">Not checked by you</span>'}</div>
-      ${s.result ? `<p class="muted">${asked ? `Submitted ${esc(fmtDate(s.submitted_at))}. ` : ''}${s.result === 'submitted' ? '' : `Your check: ${esc(fmtDate(s.at))}.`}</p>` : ''}
-      ${s.covers ? `<p class="muted">Also: ${esc(s.covers)}</p>` : ''}
-      ${s.left_out ? `<p class="warn"><b>${esc(d.region)} was not in their list of states.</b> Look once in case that changed. Never choose a state you do not live in.</p>` : ''}
-      ${s.late ? `<p class="warn"><b>No news for more than ${d.reply_days} days. That does not mean your request failed.</b> Look in your inbox and spam folder. If you find nothing, search for your listing, or ask the site's support about your request. Do not send another request until you have checked: it gives them your details again.</p>` : ''}
+    const choice = (result, text) => `<button class="choice" data-act="site-result" data-site="${esc(s.id)}" data-name="${esc(s.name)}" data-result="${result}" ${asked && result === 'submitted' ? `data-again="${esc(fmtDate(s.submitted_at))}"` : ''} aria-pressed="${s.result === result}">${text}</button>`;
+    const dates = [asked ? 'Submitted ' + fmtDate(s.submitted_at) : '', s.result && s.result !== 'submitted' ? 'Checked ' + fmtDate(s.at) : ''].filter(Boolean).join(' \u00b7 ');
+    return `<li class="card site ${isNext ? 'next-site' : ''}" id="site-${esc(s.id)}">
+      <div class="site-head"><h2>${s.number}. ${esc(s.name)}${isNext ? ' <span class="next-tag">Next</span>' : ''}</h2>
+        ${s.result ? `<span class="pill ${{ works: 'new', submitted: 'draft', unclear: 'draft', confirmed: 'claimed' }[s.result] || 'refused'}">${esc(s.label)}</span>` : '<span class="muted small">Not checked by you</span>'}</div>
+      ${dates ? `<p class="muted small">${esc(dates)}</p>` : ''}
+      <p><b>They ask for:</b> ${esc(s.asks)}</p>
+      ${s.left_out ? `<p class="warn"><b>${esc(d.region)} was not in their list of states.</b> Never choose a state you do not live in.</p>` : ''}
+      ${s.late ? `<div class="warn"><b>No news for more than ${d.reply_days} days. That does not mean your request failed.</b> Check before you send another one.
+        ${more(s, 'late', 'What should I do?', '<p>Look in your inbox and spam folder. If you find nothing, search for your listing, or ask the site\'s support about your request. Do not send another request until you have checked: it gives them your details again.</p>')}</div>` : ''}
       ${s.result && s.due ? `<p class="warn">Your check is more than ${d.stale_days} days old. Look again.</p>` : ''}
-      ${s.result === 'confirmed' ? '<p class="warn">This is their word. Search for your listing, and record what you see on the broker below, if one is shown.</p>' : ''}
-      <p>${esc(s.expect)}</p>
-      <div class="row"><a class="btn ${main ? 'primary' : ''}" target="_blank" rel="noopener noreferrer" href="${esc(s.url)}" data-opened="${esc(mark)}">Open the ${esc(s.name)} page</a></div>
-      <div class="section-title">What happened when you checked?</div>
-      <div class="row">${choice('works', 'Page and form are accessible')}${choice('submitted', 'I submitted my request')}${asked ? choice('unclear', 'Not clear if they received it') + choice('confirmed', 'They confirmed it') : ''}${choice('refuses', 'My state is not accepted')}${choice('broken', 'Page or form is unavailable')}
-        ${s.result ? `<button class="btn small ghost" data-act="site-result" data-site="${esc(s.id)}" data-result="">Clear</button>` : ''}</div>
-      <label class="field" style="margin-top:14px">Note (optional)
-        <textarea rows="2" maxlength="${d.note_limit}" data-note="${esc(s.id)}" placeholder="For example: they asked for more identification">${esc(note)}</textarea></label>
-      <button class="btn small ghost" data-act="site-note" data-site="${esc(s.id)}">Save note</button>
-      ${s.brokers.length ? `<div class="section-title">On your broker list</div>
-      <div class="row">${s.brokers.map(b => `<button class="btn small" data-act="open-broker" data-key="${esc(b.key)}">${esc(b.name)} ${pill(b.status, b.status_label)}</button>`).join('')}</div>` : ''}
-      <p class="muted seen"><b>Project test, ${esc(day(s.test.date))}, nothing entered.</b> ${esc(s.test.reached)} ${esc(s.test.saw)}<br>Tested: ${esc(s.test.url)}. <a href="${esc(s.test.record)}" target="_blank" rel="noopener noreferrer">See the full test record</a>${s.test.old ? `. <b>This test is more than ${d.stale_days} days old, so the page may have changed.</b>` : ''}</p>
+      ${s.result === 'confirmed' ? `<p class="warn">This is their word. Search for your listing${s.brokers.length ? ', and record what you see on the broker under "More about this site"' : ''}.</p>` : ''}
+      <a class="btn open-site ${isNext && !s.late && !STATE.opened.has(mark) ? 'primary' : ''}" target="_blank" rel="noopener noreferrer" href="${esc(s.url)}" data-opened="${esc(mark)}">Open the ${esc(s.name)} page</a>
+      ${more(s, 'record', s.result ? 'Change the result or note' : 'Record what happened', `
+        <div class="choices" role="group" aria-label="What happened at ${esc(s.name)}?">
+          ${choice('works', 'Page and form are accessible')}${choice('submitted', 'I submitted my request')}
+          ${asked ? choice('unclear', 'Not clear if they received it') + choice('confirmed', 'They confirmed it') : ''}
+          ${choice('refuses', 'My state is not accepted')}${choice('broken', 'Page or form is unavailable')}
+        </div>
+        <label class="field">Note (optional)
+          <textarea rows="2" maxlength="${d.note_limit}" data-note="${esc(s.id)}" aria-describedby="note-${esc(s.id)}" placeholder="For example: they asked for more identification">${esc(note)}</textarea></label>
+        <div class="note-line muted small" id="note-${esc(s.id)}"><span class="note-state" role="status">Saves by itself</span><span class="note-count">${note.length} / ${d.note_limit}</span></div>
+        <div class="row">${s.result && next && !isNext ? `<button class="btn" data-act="go-site" data-site="${esc(next.id)}">Next: ${esc(next.name)}</button>` : ''}
+        ${s.result ? `<button class="btn ghost" data-act="site-result" data-site="${esc(s.id)}" data-result="">Clear the result</button>` : ''}</div>`)}
+      ${more(s, 'more', 'More about this site', `
+        <p>${esc(s.expect)}</p>
+        ${s.covers ? `<p class="muted">Also: ${esc(s.covers)}</p>` : ''}
+        ${s.brokers.length ? `<div class="section-title">On your broker list</div>
+        <div class="row">${s.brokers.map(b => `<button class="btn small" data-act="open-broker" data-key="${esc(b.key)}">${esc(b.name)} ${pill(b.status, b.status_label)}</button>`).join('')}</div>` : ''}
+        <div class="section-title">Project test, ${esc(day(s.test.date))}, nothing entered</div>
+        <p class="muted small">${esc(s.test.reached)} ${esc(s.test.saw)}<br>Tested: ${esc(s.test.url)}<br><a href="${esc(s.test.record)}" target="_blank" rel="noopener noreferrer">See the full test record</a></p>
+        ${s.test.old ? `<p class="warn">This test is more than ${d.stale_days} days old, so the page may have changed.</p>` : ''}`)}
     </li>`;
   };
+  const all = d.checked === d.total;
+  const waiting = d.waiting + d.unclear;
+  const milestone = all ? '' : d.checked * 2 > d.total ? 'More than half checked' : d.checked >= 5 ? 'First 5 checked' : '';
   return `<div class="page-head"><h1>First 15 sites</h1>
-    <p>Strangers are most likely to find you on these. Open each page, follow its steps, and record what happened. The app never fills in or submits anything.</p></div>
-  <div class="card" style="margin-bottom:14px"><div class="spread"><b>${d.checked} of ${d.total} checked</b><span class="muted">${d.waiting} waiting for confirmation, ${d.unclear} not clear, ${d.confirmed} confirmed by the site</span></div>
-    <div class="progress" style="margin-top:8px"><div style="width:${100 * d.checked / d.total}%"></div></div>
-    <p class="muted" style="margin:10px 0 0">A check counts for ${d.stale_days} days. None of these results means that your listing is gone.</p></div>
-  <p class="muted">A request you submit on one of these pages is counted here, not under "Requests sent". Before you give a site more than your listing already shows, ask whether it is worth it.</p>
-  <ol class="sites">${d.sites.map(card).join('')}</ol>`;
+    <p>${d.checked ? 'Open each page yourself, then record what happened.' : 'Strangers are most likely to find you on these. Start with number 1: open its page, follow the steps there, then record what happened here.'} The app never fills in or submits anything.</p></div>
+  <div class="card site-progress"><div class="spread"><b>${d.checked} of ${d.total} checked</b>${milestone ? `<span class="muted small">${milestone}</span>` : ''}</div>
+    <div class="progress" role="progressbar" aria-label="Sites checked" aria-valuemin="0" aria-valuemax="${d.total}" aria-valuenow="${d.checked}"><div style="width:${100 * d.checked / d.total}%"></div></div>
+    <span class="muted small">${waiting} waiting${d.late ? `, ${d.late} without news` : ''}, ${d.confirmed} confirmed by the site</span></div>
+  ${all ? `<div class="banner info"><div><b>All 15 checked for now</b>
+    <p>${waiting ? `${waiting} request${waiting === 1 ? ' is' : 's are'} still waiting for an answer. ` : ''}Each check comes back after ${d.stale_days} days, because these pages change.</p>
+    <a class="btn" href="#/dashboard">Back to the dashboard</a></div></div>` : ''}
+  <ol class="sites">${d.sites.map(card).join('')}</ol>
+  <p class="muted small">None of these results means that your listing is gone. A request you submit on one of these pages is counted here, not under "Requests sent".</p>`;
 }
+
+/* Notes save by themselves, shortly after you stop typing or when you leave the field. */
+const noteTimers = {};
+async function saveSiteNote(site) {
+  clearTimeout(noteTimers[site]);
+  delete noteTimers[site];
+  const note = STATE.siteNotes[site];
+  if (note === undefined) return;
+  const show = text => { const line = $(`#note-${site} .note-state`); if (line) line.textContent = text; };
+  show('Saving\u2026');
+  try {
+    await api('/api/first', { site, note, person: STATE.active });
+    if (STATE.siteNotes[site] === note) { delete STATE.siteNotes[site]; show('Saved'); }     // unless you typed on meanwhile
+  } catch (problem) {
+    show('Not saved. ' + problem.message);
+  }
+}
+const saveSiteNotes = () => Promise.all(Object.keys(STATE.siteNotes).map(saveSiteNote));
 
 async function viewHistory() {
   const data = await api('/api/history?page=' + STATE.history.page);
@@ -958,8 +1002,9 @@ async function act(name, node, ev) {
     if (name === 'add-city') return askForCity();
     if (name === 'new-person') return openProfile('new');
     if (name === 'person-switch') {
+      await saveSiteNotes();             // they belong to the person before
       await api('/api/person/switch', { slug: node.value });
-      STATE.siteNotes = {};              // an unsaved note belongs to the person before
+      STATE.siteNotes = {};
       toast('Switched person.');
       return reload();
     }
@@ -977,7 +1022,8 @@ async function act(name, node, ev) {
       const { site, result, again } = node.dataset;
       if (again && !confirm(`You already recorded a request to ${node.dataset.name} on ${again}.\n\nDid you check for a reply, and then really submit another one? A second request gives them your details again. Choose OK only if you did both.`)) return;
       if (result === 'submitted' && !again && !confirm(`Did you submit a request to ${node.dataset.name} yourself, on their website?\n\nOpening the page or filling in the form does not count. Choose OK only if you pressed submit.`)) return;
-      await api('/api/first', { site, result, confirmed: result === 'submitted', again: !!again, note: $(`[data-note="${site}"]`).value });
+      await api('/api/first', { site, result, confirmed: result === 'submitted', again: !!again, note: $(`[data-note="${site}"]`).value, person: STATE.active });
+      clearTimeout(noteTimers[site]);
       delete STATE.siteNotes[site];
       toast(result ? 'Saved with today\'s date.' : 'Your check was cleared. Your note stays.');
       await reload();
@@ -985,11 +1031,10 @@ async function act(name, node, ev) {
       if (same) same.focus();
       return;
     }
-    if (name === 'site-note') {
-      const { site } = node.dataset;
-      await api('/api/first', { site, note: $(`[data-note="${site}"]`).value });
-      delete STATE.siteNotes[site];
-      return toast('Note saved.');
+    if (name === 'go-site') {
+      const card = $(`#site-${node.dataset.site}`);
+      card.scrollIntoView({ block: 'center' });
+      return $('.open-site', card).focus({ preventScroll: true });
     }
     if (name === 'history-page') { STATE.history.page = +node.dataset.page; await render(); return scrollTo(0, 0); }
     if (name === 'show-list') {
@@ -1175,8 +1220,22 @@ document.addEventListener('change', (ev) => {
 });
 
 document.addEventListener('input', (ev) => {
-  if (ev.target.dataset.note) STATE.siteNotes[ev.target.dataset.note] = ev.target.value;
+  const site = ev.target.dataset.note;
+  if (!site) return;
+  STATE.siteNotes[site] = ev.target.value;
+  $(`#note-${site} .note-count`).textContent = `${ev.target.value.length} / ${ev.target.maxLength}`;
+  $(`#note-${site} .note-state`).textContent = 'Not saved yet';
+  clearTimeout(noteTimers[site]);
+  noteTimers[site] = setTimeout(() => saveSiteNote(site), 1500);
 });
+
+document.addEventListener('focusout', (ev) => {
+  const site = ev.target.dataset && ev.target.dataset.note;
+  // a click on a result saves the note together with it
+  if (site && !(ev.relatedTarget && ev.relatedTarget.dataset.act === 'site-result')) saveSiteNote(site);
+});
+
+window.addEventListener('beforeunload', (ev) => { if (Object.keys(STATE.siteNotes).length) ev.preventDefault(); });
 
 document.addEventListener('submit', (ev) => {
   ev.preventDefault();
@@ -1188,6 +1247,7 @@ document.addEventListener('submit', (ev) => {
 
 document.addEventListener('toggle', (ev) => {
   if (ev.target.id === 'more') STATE.openMore = ev.target.open;
+  if (ev.target.dataset.fold) STATE.folds[ev.target.open ? 'add' : 'delete'](ev.target.dataset.fold);
   if (ev.target.classList.contains('step') && ev.target.open) {
     // the first group is only remembered as "the first", so more pressing work can still take its place
     STATE.openGroup = ev.target === $('.step') ? null : ev.target.dataset.group;
@@ -1199,7 +1259,11 @@ document.addEventListener('click', (ev) => {
   if (opened) {                  // the link opens as usual; then "I sent it" becomes the main button
     STATE.opened.add(opened.dataset.opened);
     const key = STATE.drawerKey;
-    if (STATE.view === 'first' && !key) opened.classList.remove('primary');
+    if (STATE.view === 'first' && !key) {
+      opened.classList.remove('primary');
+      const record = $('.fold[data-fold$=":record"]', opened.closest('.site'));
+      if (record) record.open = true;             // the next thing to do when you come back
+    }
     setTimeout(() => { if (key && STATE.drawerKey === key && !($('#reply-text') || {}).value) openBroker(key); }, 300);
     return;
   }

@@ -14,7 +14,11 @@ are grouped by the date they reached `main`. What comes next is in the
   request waits for a confirmation. After 14 days without news, the
   site comes back up. The app says that silence is not a failure, and lets you record that it is
   not clear. It never suggests sending a second request before you have checked.
-- Each site has a note of up to 500 characters.
+- Each site has a note of up to 500 characters. It saves by itself, and only for the person it
+  was written for.
+- Made for a phone: one large button, full-width choices, a progress bar that stays in view,
+  and details that unfold. What a site asks for, and every warning, is always visible.
+- With more than one person, the header no longer breaks.
 - Every page was opened by the project, with no name entered and nothing submitted. The
   [test record](docs/first-15-test.md) shows what was seen, how far the test got and the sources.
   Eight opened. Five turned the test browser away, and two could not be opened from it.
