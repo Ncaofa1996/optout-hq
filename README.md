@@ -38,7 +38,7 @@ the API. The daily cron currently acts on the *active* person only.
 
 ## Version control
 
-Git repository at `github.com/Ncaofa1996/optout-hq` (private). `data/` and
+Git repository at `github.com/Ncaofa1996/optout-hq` (public). `data/` and
 `data_sources/optery_reports/` are gitignored — personal info, requests,
 replies and screenshots never leave this Mac.
 
