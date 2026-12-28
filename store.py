@@ -258,13 +258,14 @@ def site_checks():
 
 
 def set_site_check(site, result, note=None):
-    """Record a check with today's date. A note that is not given stays as it is, and so
-    does the date of a request when the site confirms it."""
+    """Record a check with today's date. A note that is not given stays as it is, and so does
+    the date of the first request while there is one."""
     now = time.time()
     with LOCK, _open() as conn:
         old = conn.execute('SELECT * FROM site_checks WHERE site = ?', (site,)).fetchone()
         note = (old['note'] if old else '') if note is None else note
-        submitted = {'submitted': now, 'confirmed': old['submitted_at'] if old else None}.get(result)
+        first = old['submitted_at'] if old else None
+        submitted = {'submitted': first or now, 'unclear': first, 'confirmed': first}.get(result)
         conn.execute('INSERT OR REPLACE INTO site_checks (site, at, result, submitted_at, note) VALUES (?,?,?,?,?)',
                      (site, now, result, submitted, note))
 

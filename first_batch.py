@@ -8,17 +8,20 @@ import time
 
 DAY = 86400
 STALE_DAYS = 120         # routes break often, so a check is due again after about four months
-REPLY_DAYS = 14          # a submitted request with no confirmation after this long needs another look
+REPLY_DAYS = 14          # after this long without news, look again. It does not mean that the request failed
 NOTE_LIMIT = 500
 
 # What a person can record. Each is one fact, and none of them says that a listing is gone.
 RESULTS = {
     'works': 'Page and form are accessible, nothing submitted',
     'submitted': 'Submitted, waiting for confirmation',
+    'unclear': 'Submitted, not clear if they received it',
     'confirmed': 'They confirmed the request',
     'refuses': 'My state is not accepted',
     'broken': 'Page or form is unavailable',
 }
+
+ASKED = ('submitted', 'unclear', 'confirmed')      # a request is out, whatever became of it
 
 # How far the project's test got. No form was filled in, so none is proven to work.
 REACHED = {
@@ -30,6 +33,7 @@ REACHED = {
 }
 TESTED = '2026-12-28'
 RECORD = 'docs/first-15-test.md'
+RECORD_LINK = 'https://github.com/Ncaofa1996/optout-hq/blob/main/' + RECORD
 
 SITES = [
     {'id': 'peopleconnect', 'name': 'PeopleConnect', 'covers': 'Intelius, TruthFinder, Instant Checkmate, US Search',
@@ -116,22 +120,28 @@ def is_due(check, now=None):
 
 
 def is_late(check, now=None):
-    """True when a submitted request has had no confirmation for a while."""
-    return bool(check) and check['result'] == 'submitted' and (now or time.time()) - check['at'] > REPLY_DAYS * DAY
+    """True when there has been no news of a request for a while."""
+    return bool(check) and check['result'] in ('submitted', 'unclear') and (now or time.time()) - check['at'] > REPLY_DAYS * DAY
 
 
-def may_record(check, result):
-    """Why this result does not fit, or ''. A confirmation needs a request to confirm."""
+def may_record(check, result, again=False):
+    """Why this result does not fit, or ''. News of a request needs a request, and a second
+    request gives the site your details again, so it is never recorded by accident."""
+    asked = bool(check) and check['result'] in ASKED
     if not isinstance(result, str) or result and result not in RESULTS:
         return 'unknown result'
-    if result == 'confirmed' and (not check or check['result'] not in ('submitted', 'confirmed')):
+    if result in ('unclear', 'confirmed') and not asked:
         return 'Record first that you submitted the request.'
+    if result == 'submitted' and asked and not again:
+        return 'You already recorded a request to this site.'
     return ''
 
 
 def checklist(profile, rows, checks, now=None):
     """The 15 sites for this person, with their own checks. A check that is too old is not counted."""
     by_key = {row['key']: row for row in rows}
+    tested = time.mktime(time.strptime(TESTED, '%Y-%m-%d'))
+    old_test = (now or time.time()) - tested > STALE_DAYS * DAY
     sites = []
     for number, site in enumerate(SITES, 1):
         check = checks.get(site['id'])
@@ -142,10 +152,10 @@ def checklist(profile, rows, checks, now=None):
             'result': result, 'label': RESULTS.get(result, ''), 'at': check['at'] if result else 0,
             'submitted_at': (check or {}).get('submitted_at') or 0, 'note': (check or {}).get('note') or '',
             'test': {'date': TESTED, 'url': site['url'], 'category': site['reached'], 'reached': REACHED[site['reached']], 'saw': site['saw'],
-                     'record': f"{RECORD}#{site['id']}"},
+                     'record': f"{RECORD_LINK}#{site['id']}", 'old': old_test},
             'brokers': [{'key': key, 'name': by_key[key]['name'], 'status': by_key[key]['status'], 'status_label': by_key[key]['status_label']}
                         for key in site['brokers'] if key in by_key]})
     count = lambda *results: sum(site['result'] in results for site in sites)
-    return {'sites': sites, 'total': len(sites), 'checked': sum(not site['due'] for site in sites), 'waiting': count('submitted'),
+    return {'sites': sites, 'total': len(sites), 'checked': sum(not site['due'] for site in sites), 'waiting': count('submitted'), 'unclear': count('unclear'),
             'confirmed': count('confirmed'), 'late': sum(site['late'] for site in sites), 'stale_days': STALE_DAYS, 'reply_days': REPLY_DAYS,
             'note_limit': NOTE_LIMIT, 'region': (profile or {}).get('region') or ''}

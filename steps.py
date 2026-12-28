@@ -190,7 +190,7 @@ def upcoming(rows, scanned=True, scanning=False, city=True, first=(15, 15, 0)):
         if key == 'first':
             why = f'{done} of {sites} checked. Strangers are most likely to find you on these. You open each page yourself.'
             if late:
-                why += f' {late} submitted, with no confirmation yet: check your mail.'
+                why += f' {late} submitted with no news for a while: look for a reply before you do anything else.'
         if key == 'scan' and not city:
             act, button = 'add-city', 'Add your city'
             why = 'The scan needs your city. Without it, most search pages find nothing, which can look like good news.'

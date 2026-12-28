@@ -280,6 +280,13 @@ h1, h2, h3, b, p, dd, .step-title { overflow-wrap: anywhere; }
 .warn { background: var(--warn-soft); color: #6b4606; border-radius: 10px; padding: 10px 12px; }
 .btn.chosen { background: var(--accent-soft); border-color: #a5b4fc; color: var(--accent); }
 
+#nav a { white-space: nowrap; }
+@media (max-width: 1180px) and (min-width: 701px) {      /* six pages and a name: the menu gets its own line */
+  .topbar { height: auto; flex-wrap: wrap; row-gap: 0; padding-top: 10px; padding-bottom: 6px; }
+  .who { margin-left: auto; }
+  #nav { order: 3; flex: 1 0 100%; margin-left: -12px; }
+  .part { scroll-margin-top: 110px; }
+}
 @media (max-width: 900px) {
   .topbar { gap: 12px; padding: 0 14px; }
   #nav { overflow-x: auto; white-space: nowrap; scrollbar-width: none; }

@@ -11,7 +11,9 @@ are grouped by the date they reached `main`. What comes next is in the
 - A new **First 15** page lists the sites where strangers are most likely to find you: where
   to ask, what each one wants, and what you found, with the date. A check counts for 120 days.
 - Results say exactly one thing each. A page that opens is not a request, and a submitted
-  request waits for a confirmation. After 14 days without one, the site comes back up.
+  request waits for a confirmation. After 14 days without news, the
+  site comes back up. The app says that silence is not a failure, and lets you record that it is
+  not clear. It never suggests sending a second request before you have checked.
 - Each site has a note of up to 500 characters.
 - Every page was opened by the project, with no name entered and nothing submitted. The
   [test record](docs/first-15-test.md) shows what was seen, how far the test got and the sources.

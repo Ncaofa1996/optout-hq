@@ -66,14 +66,45 @@ class YourOwnChecks(Web):
         self.assertEqual((self.seen()['checked'], self.site()['result'], self.site()['at']), (0, '', 0))
 
     def test_every_change_of_state(self):
-        """A confirmation needs a request. Every other result can follow every other one."""
+        """News of a request needs a request, and a second request is never recorded by accident."""
         for before in ('', *first_batch.RESULTS):
             for after in ('', *first_batch.RESULTS):
                 with self.subTest(before=before, after=after):
                     store.set_site_check('spokeo', before)
-                    allowed = after != 'confirmed' or before in ('submitted', 'confirmed')
+                    asked = before in first_batch.ASKED
+                    allowed = not asked if after == 'submitted' else asked or after not in ('unclear', 'confirmed')
                     self.assertEqual(self.save(site='spokeo', result=after, confirmed=True), 200 if allowed else 400)
                     self.assertEqual(self.site()['result'], after if allowed else before)
+
+    def test_not_clear_is_neither_failed_nor_finished(self):
+        self.save(site='spokeo', result='submitted', confirmed=True)
+        asked, finished = self.site()['submitted_at'], len(app.overview()['done'])
+        self.assertEqual(self.save(site='spokeo', result='unclear'), 200)
+        seen = self.seen()
+        self.assertEqual((seen['unclear'], seen['waiting'], seen['confirmed'], seen['checked']), (1, 0, 0, 1))
+        self.assertEqual((self.site()['submitted_at'], len(app.overview()['done'])), (asked, finished))
+        kpis = app.overview()['kpis']
+        self.assertEqual((kpis['verified'], kpis['claimed'], kpis['requested']), (0, 0, 0))
+        self.assertEqual(self.save(site='spokeo', result='confirmed'), 200)
+        self.assertEqual(self.site()['submitted_at'], asked)
+
+    def test_a_second_request_keeps_the_first_date(self):
+        self.save(site='spokeo', result='submitted', confirmed=True)
+        asked = self.site()['submitted_at']
+        time.sleep(0.02)
+        self.assertEqual(self.save(site='spokeo', result='submitted', confirmed=True), 400)
+        self.assertEqual(self.save(site='spokeo', result='submitted', confirmed=True, again=True), 200)
+        self.assertEqual(self.site()['submitted_at'], asked)
+        self.assertGreater(self.site()['at'], asked)
+        self.assertIn('another request', app.overview()['done'][0]['message'])
+
+    def test_silence_is_no_reason_to_send_again(self):
+        page = (Path(app.__file__).parent / 'static' / 'app.js').read_text()
+        warning = page[page.index('${s.late ?'):page.index('${s.result && s.due ?')]
+        self.assertIn('does not mean your request failed', warning)
+        self.assertIn('Do not send another request until you have checked', warning)
+        self.assertNotIn('submit again', page)
+        self.assertNotIn('again', steps.upcoming([], first=(15, 15, 1))['work'][0]['why'])
 
     def test_submitted_then_confirmed_keeps_both_dates(self):
         self.save(site='spokeo', result='submitted', confirmed=True)
@@ -94,7 +125,10 @@ class YourOwnChecks(Web):
         listed = first_batch.checklist(engine.profile(), app.collect()[1], store.site_checks(), later)
         self.assertEqual((listed['checked'], listed['late'], [s['id'] for s in listed['sites'] if s['late']]), (15, 1, ['spokeo']))
         work = steps.upcoming([], first=(15, 15, 1))['work'][0]
-        self.assertEqual((work['key'], 'no confirmation yet' in work['why']), ('first', True))
+        self.assertEqual((work['key'], 'look for a reply before' in work['why']), ('first', True))
+        for result in ('confirmed', 'works', 'broken'):
+            self.assertFalse(first_batch.is_late({'result': result, 'at': 0}))
+        self.assertTrue(first_batch.is_late({'result': 'unclear', 'at': 0}))
 
     def test_notes(self):
         self.assertEqual(self.save(site='spokeo', note='CAPTCHA would not load'), 200)
@@ -113,6 +147,12 @@ class YourOwnChecks(Web):
             self.assertEqual(self.save(site='spokeo', note=bad), 400)
         self.assertFalse(any('CAPTCHA' in e['message'] for e in store.events(50)))   # a note stays on its card
 
+    def test_an_old_project_test_says_so(self):
+        tested = time.mktime(time.strptime(first_batch.TESTED, '%Y-%m-%d'))
+        for days, old in ((1, False), (first_batch.STALE_DAYS + 1, True)):
+            listed = first_batch.checklist(engine.profile(), [], {}, tested + days * first_batch.DAY)
+            self.assertEqual(listed['sites'][0]['test']['old'], old)
+
     def test_the_projects_test_is_a_full_record(self):
         text = (Path(app.__file__).parent / first_batch.RECORD).read_text()
         for site in self.seen()['sites']:
@@ -120,6 +160,7 @@ class YourOwnChecks(Web):
                 test = site['test']
                 self.assertEqual((test['date'], test['url']), (first_batch.TESTED, site['url']))
                 self.assertIn(test['category'], first_batch.REACHED)
+                self.assertTrue(test['record'].endswith(f"/{first_batch.RECORD}#{site['id']}"))
                 part = text.split(f'<a id="{site["id"]}"></a>')[1].split('<a id=')[0]
                 self.assertIn(site['url'], part)
                 self.assertIn(f"`{test['category']}`", part)
@@ -154,9 +195,13 @@ class YourOwnChecks(Web):
         self.assertNotEqual(work()['key'], 'first')
 
     def test_each_person_has_their_own(self):
-        self.save(site='spokeo', result='works')
+        first = app.people.active()
+        self.save(site='spokeo', result='works', note='mine')
         self.person('Bob Smith')
-        self.assertEqual(self.seen()['checked'], 0)
+        self.assertEqual((self.seen()['checked'], self.site()['note']), (0, ''))
+        self.save(site='spokeo', note='his')
+        self.assertEqual(self.ask('POST', '/api/person/switch', {'slug': first}, self.page_headers())[0], 200)
+        self.assertEqual((self.seen()['checked'], self.site()['note']), (1, 'mine'))
 
     def test_an_assistant_cannot_record_a_check(self):
         self.assertNotIn('site_check', Path(mcp_server.__file__).read_text())

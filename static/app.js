@@ -309,33 +309,33 @@ async function viewFirst() {
     const mark = 'site:' + s.id;
     const main = next && s.id === next.id && !STATE.opened.has(mark);
     const note = STATE.siteNotes[s.id] === undefined ? s.note : STATE.siteNotes[s.id];     // what you typed survives a redraw
-    const choice = (result, text) => `<button class="btn small ${s.result === result ? 'chosen' : ''}" data-act="site-result" data-site="${esc(s.id)}" data-name="${esc(s.name)}" data-result="${result}" aria-pressed="${s.result === result}">${text}</button>`;
-    const asked = s.result === 'submitted' || s.result === 'confirmed';
+    const asked = ['submitted', 'unclear', 'confirmed'].includes(s.result);
+    const choice = (result, text) => `<button class="btn small ${s.result === result ? 'chosen' : ''}" data-act="site-result" data-site="${esc(s.id)}" data-name="${esc(s.name)}" data-result="${result}" ${asked && result === 'submitted' ? `data-again="${esc(fmtDate(s.submitted_at))}"` : ''} aria-pressed="${s.result === result}">${text}</button>`;
     return `<li class="card site" id="site-${esc(s.id)}">
       <div class="spread"><h2>${s.number}. ${esc(s.name)}</h2>
-        ${s.result ? `<span class="pill ${{ works: 'new', submitted: 'draft', confirmed: 'claimed' }[s.result] || 'refused'}">${esc(s.label)}</span>` : '<span class="pill new">Not checked by you</span>'}</div>
+        ${s.result ? `<span class="pill ${{ works: 'new', submitted: 'draft', unclear: 'draft', confirmed: 'claimed' }[s.result] || 'refused'}">${esc(s.label)}</span>` : '<span class="pill new">Not checked by you</span>'}</div>
       ${s.result ? `<p class="muted">${asked ? `Submitted ${esc(fmtDate(s.submitted_at))}. ` : ''}${s.result === 'submitted' ? '' : `Your check: ${esc(fmtDate(s.at))}.`}</p>` : ''}
       ${s.covers ? `<p class="muted">Also: ${esc(s.covers)}</p>` : ''}
       ${s.left_out ? `<p class="warn"><b>${esc(d.region)} was not in their list of states.</b> Look once in case that changed. Never choose a state you do not live in.</p>` : ''}
-      ${s.late ? `<p class="warn">No confirmation for more than ${d.reply_days} days. Check your mail and spam folder, then submit again if you need to.</p>` : ''}
+      ${s.late ? `<p class="warn"><b>No news for more than ${d.reply_days} days. That does not mean your request failed.</b> Look in your inbox and spam folder. If you find nothing, search for your listing, or ask the site's support about your request. Do not send another request until you have checked: it gives them your details again.</p>` : ''}
       ${s.result && s.due ? `<p class="warn">Your check is more than ${d.stale_days} days old. Look again.</p>` : ''}
       ${s.result === 'confirmed' ? '<p class="warn">This is their word. Search for your listing, and record what you see on the broker below, if one is shown.</p>' : ''}
       <p>${esc(s.expect)}</p>
       <div class="row"><a class="btn ${main ? 'primary' : ''}" target="_blank" rel="noopener noreferrer" href="${esc(s.url)}" data-opened="${esc(mark)}">Open the ${esc(s.name)} page</a></div>
       <div class="section-title">What happened when you checked?</div>
-      <div class="row">${choice('works', 'Page and form are accessible')}${choice('submitted', 'I submitted my request')}${asked ? choice('confirmed', 'They confirmed it') : ''}${choice('refuses', 'My state is not accepted')}${choice('broken', 'Page or form is unavailable')}
+      <div class="row">${choice('works', 'Page and form are accessible')}${choice('submitted', 'I submitted my request')}${asked ? choice('unclear', 'Not clear if they received it') + choice('confirmed', 'They confirmed it') : ''}${choice('refuses', 'My state is not accepted')}${choice('broken', 'Page or form is unavailable')}
         ${s.result ? `<button class="btn small ghost" data-act="site-result" data-site="${esc(s.id)}" data-result="">Clear</button>` : ''}</div>
       <label class="field" style="margin-top:14px">Note (optional)
         <textarea rows="2" maxlength="${d.note_limit}" data-note="${esc(s.id)}" placeholder="For example: they asked for more identification">${esc(note)}</textarea></label>
       <button class="btn small ghost" data-act="site-note" data-site="${esc(s.id)}">Save note</button>
       ${s.brokers.length ? `<div class="section-title">On your broker list</div>
       <div class="row">${s.brokers.map(b => `<button class="btn small" data-act="open-broker" data-key="${esc(b.key)}">${esc(b.name)} ${pill(b.status, b.status_label)}</button>`).join('')}</div>` : ''}
-      <p class="muted seen"><b>Project test, ${esc(day(s.test.date))}, nothing entered.</b> ${esc(s.test.reached)} ${esc(s.test.saw)}<br>Tested: ${esc(s.test.url)}. Record: ${esc(s.test.record)}</p>
+      <p class="muted seen"><b>Project test, ${esc(day(s.test.date))}, nothing entered.</b> ${esc(s.test.reached)} ${esc(s.test.saw)}<br>Tested: ${esc(s.test.url)}. <a href="${esc(s.test.record)}" target="_blank" rel="noopener noreferrer">See the full test record</a>${s.test.old ? `. <b>This test is more than ${d.stale_days} days old, so the page may have changed.</b>` : ''}</p>
     </li>`;
   };
   return `<div class="page-head"><h1>First 15 sites</h1>
     <p>Strangers are most likely to find you on these. Open each page, follow its steps, and record what happened. The app never fills in or submits anything.</p></div>
-  <div class="card" style="margin-bottom:14px"><div class="spread"><b>${d.checked} of ${d.total} checked</b><span class="muted">${d.waiting} waiting for confirmation, ${d.confirmed} confirmed by the site</span></div>
+  <div class="card" style="margin-bottom:14px"><div class="spread"><b>${d.checked} of ${d.total} checked</b><span class="muted">${d.waiting} waiting for confirmation, ${d.unclear} not clear, ${d.confirmed} confirmed by the site</span></div>
     <div class="progress" style="margin-top:8px"><div style="width:${100 * d.checked / d.total}%"></div></div>
     <p class="muted" style="margin:10px 0 0">A check counts for ${d.stale_days} days. None of these results means that your listing is gone.</p></div>
   <p class="muted">A request you submit on one of these pages is counted here, not under "Requests sent". Before you give a site more than your listing already shows, ask whether it is worth it.</p>
@@ -974,9 +974,10 @@ async function act(name, node, ev) {
     }
     if (name === 'first-sites') { location.hash = '#/first'; return; }
     if (name === 'site-result') {
-      const { site, result } = node.dataset;
-      if (result === 'submitted' && !confirm(`Did you submit a request to ${node.dataset.name} yourself, on their website?\n\nOpening the page or filling in the form does not count. Choose OK only if you pressed submit.`)) return;
-      await api('/api/first', { site, result, confirmed: result === 'submitted', note: $(`[data-note="${site}"]`).value });
+      const { site, result, again } = node.dataset;
+      if (again && !confirm(`You already recorded a request to ${node.dataset.name} on ${again}.\n\nDid you check for a reply, and then really submit another one? A second request gives them your details again. Choose OK only if you did both.`)) return;
+      if (result === 'submitted' && !again && !confirm(`Did you submit a request to ${node.dataset.name} yourself, on their website?\n\nOpening the page or filling in the form does not count. Choose OK only if you pressed submit.`)) return;
+      await api('/api/first', { site, result, confirmed: result === 'submitted', again: !!again, note: $(`[data-note="${site}"]`).value });
       delete STATE.siteNotes[site];
       toast(result ? 'Saved with today\'s date.' : 'Your check was cleared. Your note stays.');
       await reload();

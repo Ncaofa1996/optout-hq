@@ -10,7 +10,8 @@ nothing was submitted. The table entries were written from the text of each page
 site is proven to work. A site that turned this browser away may work in yours.
 
 **What is missing.** No screenshots were kept with the project. To check an entry, open the
-address yourself. A new test should replace the date and every entry together.
+address yourself. The next test should keep a screenshot of each page, with nothing entered,
+and replace the date and every entry together. The app marks this test as old after 120 days.
 
 | Category | Meaning |
 | --- | --- |

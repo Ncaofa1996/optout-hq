@@ -25,10 +25,11 @@ because each item relies on the ones before it.
 ## Later, in this order
 
 2. **Listing records.** Save the exact link and what it shows, then recheck that
-   link instead of a search page.
+   link instead of a search page. This also covers the sites on the First 15 page that
+   are not on the broker list, so that a removal there can be verified too.
 3. **Recheck schedule.** Two weeks after a broker says it is done, monthly for
    three months, then every four months. It also brings "remind me later" for
-   requests that cannot move now.
+   requests that cannot move now, and a follow-up date for the First 15 sites.
 4. **Complaint packet.** One PDF with letters, dates and screenshots, and where to
    complain. You file it.
 5. **Export and delete a person,** including screenshots and backups.

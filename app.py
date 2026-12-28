@@ -684,7 +684,7 @@ class Handler(BaseHTTPRequestHandler):
                 if result is None:                      # only the note
                     store.set_site_note(site['id'], note or '')
                     return self._json({'ok': True})
-                problem = first_batch.may_record(store.site_checks().get(site['id']), result)
+                problem = first_batch.may_record(store.site_checks().get(site['id']), result, body.get('again') is True)
                 if problem:
                     return self._json({'error': problem}, 400)
                 if result == 'submitted' and body.get('confirmed') is not True:
@@ -692,9 +692,12 @@ class Handler(BaseHTTPRequestHandler):
                 store.set_site_check(site['id'], result, note)
                 name = site['name']
                 said = {'works': f"You checked {name}: page and form are accessible", 'submitted': f"You submitted a request to {name} on their site",
-                        'confirmed': f"{name} confirmed your request", 'refuses': f"{name} does not accept your state",
+                        'unclear': f"It is not clear if {name} received your request", 'confirmed': f"{name} confirmed your request", 'refuses': f"{name} does not accept your state",
                         'broken': f"You checked {name}: page or form is unavailable", '': f"You cleared your check of {name}"}
-                store.add_event('site' if result else 'note', said[result])
+                if result == 'submitted' and body.get('again') is True:
+                    said['submitted'] = f'You submitted another request to {name} on their site'
+                # not knowing is no finished step
+                store.add_event('site' if result not in ('', 'unclear') else 'note', said[result])
                 return self._json({'ok': True})
             if path == '/api/verdict':
                 key, verdict = body.get('key'), body.get('verdict')
