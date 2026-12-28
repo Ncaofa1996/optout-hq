@@ -365,6 +365,7 @@ def report_html():
 <div class="kpi"><b>{count['no_record']}</b><span>No record</span></div>
 <div class="kpi"><b>{count['in_progress'] + count['draft'] + count['form_ready']}</b><span>In progress</span></div>
 <div class="kpi"><b>{count['exposed'] + count['reappeared'] + count['still_listed']}</b><span>Exposed</span></div>
+<div class="kpi"><b>{count['review']}</b><span>Needs review</span></div>
 <div class="kpi"><b>{count['new']}</b><span>Not started</span></div>
 </div>
 <table><thead><tr><th>Broker</th><th>Type</th><th>Status</th><th>Last state</th><th>Sent</th><th>Ref</th></tr></thead>
