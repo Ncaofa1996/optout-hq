@@ -61,6 +61,7 @@ IN_PROGRESS_STATES = ('sent', 'acknowledged', 'answered', 'answer_waiting',
                       'form_blocked', 'form_followup')
 WAITING_STATES = ('sent', 'acknowledged', 'answered')
 VERDICTS = ('found', 'clear', 'reappeared')
+NOTICE_FIRST = 'Accept the sharing notice on the Removals page first: a request tells brokers your name and email.'
 FINISHED = ('sent', 'reply', 'outcome', 'verdict')      # history that means a step was completed, not only prepared
 SAW = {'found': 'found your listing', 'clear': 'did not find you', 'reappeared': 'found you listed again'}
 SAID = {'done': 'says it deleted your data', 'no_record': 'says it holds nothing', 'refused': 'refused'}
@@ -114,7 +115,7 @@ def collect():
     consent = engine.consent_given()
     letters = {}
     for item in engine.followups():
-        letters.setdefault(item['ref'], item)
+        letters.setdefault(item['key'], item)
     now = time.time()
     rows = []
     for broker in brokers:
@@ -150,7 +151,7 @@ def collect():
             'search_url': search_urls.build_search_url(profile or {}, broker),
         })
         rows[-1]['privacy_url'] = steps.web_address(broker['rights_url']) or steps.web_address(broker['website'])
-        rows[-1]['step'] = steps.next_step(rows[-1], consent, letters.get(rows[-1]['ref']))
+        rows[-1]['step'] = steps.next_step(rows[-1], consent, letters.get(key))
     return profile, rows
 
 
@@ -543,7 +544,7 @@ class Handler(BaseHTTPRequestHandler):
                 row = next((r for r in rows if r['key'] == key), None)
                 if not row:
                     return self._json({'error': 'unknown broker'}, 404)
-                return self._json({**row, 'snapshots': store.snapshots(key)})
+                return self._json({**row, 'snapshots': store.snapshots(key), 'log': engine.requests().get(key, {}).get('log', [])})
             if path == '/api/history':
                 page = max(1, int(params.get('page', ['1'])[0] or 1))
                 return self._json({'total': store.event_count(), 'page': page, 'size': 100, 'events': store.events(100, (), (page - 1) * 100)})
@@ -566,6 +567,10 @@ class Handler(BaseHTTPRequestHandler):
                 data['deleteme'] = coverage.compare_deleteme(rows)
                 import gap
                 data['gaps'] = gap.gaps(rows)
+                for item in data['gaps'].get('candidates', []):
+                    item['opt_out_url'] = steps.web_address(item['opt_out_url'])
+                for item in data['optery'].get('only_theirs', []):
+                    item['href'] = steps.web_address(item['href'])
                 return self._json(data)
             if path == '/api/optery':
                 import optery_history
@@ -617,11 +622,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({'profile': profile, 'optery_applied': applied})
             if path == '/api/consent':
                 engine.give_consent()
-                store.add_event('consent', 'Accepted the warning before the first batch of letters')
+                store.add_event('consent', 'Accepted the sharing notice')
                 return self._json({'ok': True})
             if path == '/api/letters':
                 if not engine.consent_given():
-                    return self._json({'error': 'Confirm the warning first: these letters tell brokers your name and email.'}, 409)
+                    return self._json({'error': NOTICE_FIRST}, 409)
                 made = engine.draft_letters(int(body.get('limit') or 20), body.get('kind', ''), body.get('match', ''))
                 for item in made:
                     store.add_event('draft', f"Letter drafted for {item['name']}", broker=item['broker'], ref=item['ref'])
@@ -630,14 +635,16 @@ class Handler(BaseHTTPRequestHandler):
                 row = next((r for r in collect()[1] if r['key'] == body.get('key')), None)
                 if not row:
                     return self._json({'error': 'unknown broker'}, 404)
-                if row['email'] and not engine.consent_given():
-                    return self._json({'error': 'Confirm the warning first: these letters tell brokers your name and email.'}, 409)
+                if not engine.consent_given():
+                    return self._json({'error': NOTICE_FIRST}, 409)
                 item = engine.start_request(row['key'])
                 if not item:
                     return self._json({'error': 'The app cannot write to this broker now. Use their own privacy page.'}, 409)
                 store.add_event('draft', f"{'Letter drafted' if row['email'] else 'Form sheet written'} for {item['name']}", broker=item['broker'], ref=item['ref'])
                 return self._json(item)
             if path == '/api/forms':
+                if not engine.consent_given():
+                    return self._json({'error': NOTICE_FIRST}, 409)
                 made = engine.draft_forms(int(body.get('limit') or 10), body.get('kind', ''), body.get('match', ''))
                 for item in made:
                     store.add_event('draft', f"Form sheet written for {item['name']}", broker=item['broker'], ref=item['ref'])
@@ -653,7 +660,8 @@ class Handler(BaseHTTPRequestHandler):
                 done = engine.mark_sent(refs)
                 for ref in refs:
                     row = names.get(str(ref).partition(':')[0]) or {}
-                    store.add_event('sent', f"You sent a request to {row.get('name', ref)}", broker=row.get('key'), ref=row.get('ref'))
+                    what = 'submitted the form for' if row.get('form') and ':' not in str(ref) else 'sent a request to'
+                    store.add_event('sent', f"You {what} {row.get('name', ref)}", broker=row.get('key'), ref=row.get('ref'))
                 return self._json({'done': done})
             if path == '/api/skip':
                 done = engine.skip_broker(body.get('text', ''), bool(body.get('undo')))

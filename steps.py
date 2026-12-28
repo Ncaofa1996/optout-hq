@@ -5,7 +5,9 @@ The dashboard answers three questions: `attention` is what needs the person now,
 `upcoming` is what comes next, and what was completed comes from the history.
 Nothing here reads files, changes anything or contacts anyone."""
 
+import re
 import time
+import urllib.parse
 
 # In the order they are shown. The reasons are in docs/design/next-actions-dashboard.md
 GROUPS = [
@@ -26,14 +28,29 @@ SHOWN = 4
 BATCH = 5
 
 
+# a public name: at least two parts, plain letters, digits and hyphens, ending in letters (or an encoded "xn--" ending)
+HOST = re.compile(r'(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+(?:[a-z]{2,}|xn--[a-z0-9-]*[a-z0-9])')
+
+
 def web_address(text):
-    """The first address in a broker's field when it is an ordinary web page, or ''."""
+    """The first address in a broker's field when it is an ordinary public web page, or ''.
+    You may type your details on that page, so it is always https, and a name that hides
+    the real site (https://broker.com@other.site) is no address at all."""
     url = (text or '').split(';')[0].strip()
-    if url and '://' not in url and '.' in url and ':' not in url and ' ' not in url:
+    if re.search(r'[\s\\\x00-\x1f]', url):
+        return ''
+    if '://' not in url:
         url = 'https://' + url
-    if url.startswith('http://'):            # you may type your details there, so never unencrypted
-        url = 'https://' + url[7:]
-    return url if url.startswith('https://') else ''
+    try:
+        parts = urllib.parse.urlsplit(url)
+        port = parts.port
+    except ValueError:
+        return ''
+    host = parts.hostname or ''
+    usual = {'http': 80, 'https': 443}
+    if parts.scheme not in usual or '@' in parts.netloc or port not in (None, usual[parts.scheme]) or not HOST.fullmatch(host):
+        return ''
+    return urllib.parse.urlunsplit(('https', host, parts.path, parts.query, parts.fragment))
 
 
 def day(stamp):
@@ -59,13 +76,11 @@ def _look(group, row, say):
 
 
 def _start(group, row, consent, say):
-    if not row['email']:
-        if web_address(row['rights_url']):
-            return _step(group, 'start', 'Write the form sheet', say)
+    if not row['email'] and not web_address(row['rights_url']):
         return _page(group, row, say)
     if not consent:
-        return _step(group, 'consent', 'Read the sharing notice', say + ' Before the first letter, read what a letter shares.')
-    return _step(group, 'start', 'Write the letter', say)
+        return _step(group, 'consent', 'Read the sharing notice', say + ' Before the first request, read what a request shares.')
+    return _step(group, 'start', 'Write the letter' if row['email'] else 'Write the form sheet', say)
 
 
 def next_step(row, consent=True, letter=None):
@@ -87,7 +102,7 @@ def next_step(row, consent=True, letter=None):
         return _step('ready', 'compose', 'Read and send', 'The letter is written. Nothing is sent until you send it.')
     if status == 'form_ready':
         url = web_address(row['rights_url'])
-        return _step('ready', 'form', 'Fill in their form', 'Your answers are ready to paste. You solve the CAPTCHA and press submit.', url)
+        return _step('ready', 'form', 'Fill in their form', 'Your answers are ready to paste, but nothing is submitted yet. You fill in their form and press submit there.', url)
     if status == 'review':
         why = {'name_seen': 'The scan saw your last name on the page. It may be a namesake.',
                'name_not_seen': 'The scan did not see your last name. The page may be incomplete.',

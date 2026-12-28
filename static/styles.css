@@ -260,6 +260,16 @@ button.kpi:disabled { cursor: default; }
 a.btn { display: inline-block; text-decoration: none; }
 :focus-visible { outline: 3px solid #818cf8; outline-offset: 2px; }
 #drawer-name:focus { outline: none; }
+body.locked { overflow: hidden; }
+.drawer-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; position: sticky; top: -24px; margin: -24px -26px 10px; padding: 20px 26px 8px; background: #fff; border-bottom: 1px solid var(--line); z-index: 1; }
+.drawer-head > div { min-width: 0; }
+.drawer-head .btn { flex: none; }
+.drawer .sub { margin-bottom: 4px; }
+.level { border-top: 1px solid var(--line); margin-top: 22px; padding-top: 16px; }
+.level h3 { font-size: 14px; margin: 0; }
+.level .section-title { margin: 14px 0 8px; }
+h1, h2, h3, b, p, dd, .step-title { overflow-wrap: anywhere; }
+.steps li > div, .step summary > .step-title { min-width: 0; }
 
 @media (max-width: 900px) {
   .topbar { gap: 12px; padding: 0 14px; }
@@ -289,7 +299,8 @@ a.btn { display: inline-block; text-decoration: none; }
   .steps li { flex-direction: column; align-items: stretch; gap: 10px; }
   .step > p, .step > .btn { margin-left: 0; }
   .pipe-row { --name: 120px; }
-  .drawer { padding: 18px 16px; }
+  .drawer { padding: 18px 16px; overscroll-behavior: contain; }
+  .drawer-head { top: -18px; margin: -18px -16px 10px; padding: 14px 16px 6px; }
   .kv { grid-template-columns: 92px minmax(0, 1fr); }
   input, select, textarea { font-size: 16px; }      /* smaller text makes an iPhone zoom in */
   .card, .draft-card { min-width: 0; }

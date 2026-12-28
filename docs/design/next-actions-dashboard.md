@@ -23,7 +23,7 @@ All of this was seen on `main` at `1ee834e`, with invented people.
 | Nothing said what to do first | The first screen held 7 number cards, 9 pipeline rows and an activity chart. Its one filled button was always "New removals", even with three letters written and unsent |
 | The broker panel offered everything at once | For a written letter it showed about a dozen actions of similar weight. "Mark sent" was there, but no way to send the letter |
 | Some waiting work was invisible | A request can become a form after a letter bounces or a reminder is due. The engine calls that state `form`. The app did not know it and showed "Not started" |
-| Some information was far away or out of reach | Lists had only Previous and Next, so the last broker took 22 clicks. The history showed 8 entries, the request log 5 lines, and three comparison lists stopped at 120, 150 and 300 entries |
+| Some information was far away or out of reach | Lists had only Previous and Next, so the last broker took 22 clicks. The history showed 8 entries, a broker's request history was never shown at all, and three comparison lists stopped at 120, 150 and 300 entries |
 | Phones scrolled sideways | At 390 px the dashboard was 451 px wide, and most of the menu was out of sight |
 | Privacy page links were broken for some brokers | Records such as `privatereports.com;` were used as links without `https://`, so they pointed back into the app |
 | An error renamed the button | After a failed action, a button's text became its code name, such as `run-scan` |
@@ -73,8 +73,12 @@ their old wording.
 
 The step comes first, with the whole letter under it. The main button moves along
 with the work: **Open in Gmail**, then **I sent it**. "I sent it" is always
-available, because somebody may have sent the letter earlier, and it still asks for
-confirmation.
+available, because somebody may have sent the letter earlier. It asks for confirmation
+with the broker's name, and says that opening a letter or form does not count.
+
+Below the step come two quieter levels: **Record what happened** (what you saw, their
+reply) with outlined buttons, and **Details and proof** (record, letter, pictures, history,
+note, skip) with plain text buttons. The panel's name and Close button stay in view.
 
 ### Phone
 
@@ -110,8 +114,8 @@ The same script turned every page and found all 1,022 brokers.
 What had to change for this:
 
 - Page numbers replace Previous and Next. Above 30 pages they become a menu.
-- Nothing in the broker panel is folded. The sent letter was a fourth click before.
-- The limits on the history, request log and comparison lists are gone.
+- Nothing in the broker panel is folded, not even the least used parts. The sent letter was a fourth click before.
+- The limits on the history and comparison lists are gone, and the request history now reaches the page.
 
 ## Every status and its step
 
@@ -204,15 +208,17 @@ Please check these first. A change that breaks one should not be merged.
 - [ ] Only a person's look after a request gives "Verified gone".
 - [ ] The assistant (MCP) gets no new tool. `/api/start` is for the browser and
       sits behind the same token and origin checks as other changes.
-- [ ] No letter is written before the sharing notice is accepted.
+- [ ] No letter or form sheet is prepared from the browser before the sharing notice is
+      accepted. The server checks it, not only the page.
 - [ ] `/api/start` writes to the requested broker only, and never twice.
-- [ ] Step links and privacy links use only `https` addresses. A `javascript:` address in a broker
-      record becomes no link.
+- [ ] Step links and privacy links use only `https` addresses. They need a public host name, no user
+      name and no unusual port. `https://broker.com@other.site` becomes no link.
 - [ ] `vendor/` is unchanged.
 
 ## How it was checked
 
-**Automated:** 99 tests pass, 22 of them new, in `tests/test_next_actions.py`. They cover
+**Automated:** 112 tests pass, 35 of them new, in `tests/test_next_actions.py` and
+`tests/test_review_cases.py`. They cover
 every status, the order, that no broker is in two answers, that no list is cut short, exact targeting, the notice, the hidden `form` state, the
 path from overdue to reminder to silence, and unsafe links.
 
@@ -227,6 +233,9 @@ script is not part of the repo:
   same button.
 - A failed action keeps the button's text. A running scan does not rebuild the page.
 - No sideways scrolling at 1200, 390 and 320 px on all four pages.
+- Phone emulation with touch at 390, 320 and 664 px (sideways), with a broker name of over
+  100 letters and a very long email address: nothing overflows, every button in the panel
+  is at least 43 px high, Close stays in reach, and the page behind does not scroll.
 
 | Measure | Before | After |
 | --- | --- | --- |
@@ -242,6 +251,24 @@ them. The strip at the top is there so that nobody has to scroll to get the shor
 **Not checked:** Safari and Firefox, a real phone, a screen reader, live broker
 sites, and the owner's own data.
 
+## Changes after the first review
+
+A reviewer's findings were each tested against the code.
+
+| Finding | Result |
+| --- | --- |
+| Test statuses in combination | **Right, and it found a real bug.** After 180 days the engine allows a new letter to the same broker. The app kept showing the old request and hid the new letter. The current request is now the last one written. All five suggested combinations have tests |
+| Check links properly | **Right.** `https://spokeo.com@evil.example` was accepted. No broker on the shipped list lost its link through the stricter check. The comparison lists use it too |
+| Same notice for letters and forms | **Right.** A form shares the same details, so `/api/forms` and `/api/start` now require it, and the notice mentions forms |
+| Say clearly that opening a form is not submitting it | **Mostly right.** A confirmation with the broker's name existed, but it said "send" for forms. Forms now have their own wording, and the history says "submitted the form" |
+| Three visual levels in the panel | **Adopted without folding.** The filled button was already the only one, but the rest had no order. Folding "advanced" would add a click and break the three-click rule |
+| Test on a phone | **Partly possible.** Long names did stretch the page to 892 px; fixed. A real phone and Safari are still untested |
+| All four CI jobs green | **Right.** The Mac jobs never started: GitHub cancelled them in the queue. Every push ran the tests twice, which doubled the wait. A branch is now tested once, through its pull request |
+
+Two more problems turned up on the way. A skipped broker's reminder was still offered on
+the Removals page. The request history in the broker panel was always empty, because the
+server did not send it.
+
 ## Known limits
 
 1. **Unsolvable items stay in the list.** There is no "remind me later". A refusal
@@ -249,17 +276,18 @@ sites, and the owner's own data.
    belongs with the recheck schedule on the roadmap.
 2. **"Check" appears as soon as a broker claims removal.** The plan says to look after
    two weeks. The app does not store the date of the claim yet.
-3. **Reminders are written for all overdue brokers at once.** The engine works that
+3. **The notice guards what the app prepares.** The engine's own command line has its own rules.
+4. **Reminders are written for all overdue brokers at once.** The engine works that
    way, and the text says so.
-4. **Older browsers may keep several groups open,** if they do not support `name` on
+5. **Older browsers may keep several groups open,** if they do not support `name` on
    `<details>`. More than one filled button is then visible.
-5. **The Removals page keeps its layout.** Only its links, phone layout and button
+6. **The Removals page keeps its layout.** Only its links, phone layout and button
    weight changed.
-6. **Complaint routes are still only counted.** When a broker ignores a reminder, the engine
+7. **Complaint routes are still only counted.** When a broker ignores a reminder, the engine
    can name where to complain, but the app shows only how many such cases there are. That
    text belongs to the complaint packet on the roadmap.
-7. **Another person's data takes extra clicks,** because you switch person first.
-8. **There are no automated browser tests.** They would need a package or a larger
+8. **Another person's data takes extra clicks,** because you switch person first.
+9. **There are no automated browser tests.** They would need a package or a larger
    test helper. That is a separate decision.
 
 ## How to review this

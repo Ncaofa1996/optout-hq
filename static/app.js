@@ -468,11 +468,11 @@ async function viewRemovals() {
           <div class="meta">${esc(r.type)} &middot; ${esc(r.ref)} &middot; ${isForm ? 'form sheet' : 'email letter'} &middot; ${esc((r.ways || []).join(', '))}</div>
         </div>
         <div class="row">
-          <a class="btn small" target="_blank" rel="noopener" href="${esc(r.privacy_url || '#')}">Open broker page</a>
-          ${to && !isForm ? `<a class="btn small primary" target="_blank" rel="noopener" href="${esc(gmail)}">Open in Gmail</a>
+          <a class="btn small" target="_blank" rel="noopener noreferrer" href="${esc(r.privacy_url || '#')}">Open broker page</a>
+          ${to && !isForm ? `<a class="btn small primary" target="_blank" rel="noopener noreferrer" href="${esc(gmail)}">Open in Gmail</a>
           <a class="btn small" href="${esc(mailto)}">Mail app</a>` : ''}
           <button class="btn small" data-act="copy" data-key="${esc(r.key)}">Copy letter</button>
-          <button class="btn small" data-act="mark-sent" data-ref="${esc(r.ref)}" data-name="${esc(r.name)}">Mark sent</button>
+          <button class="btn small" data-act="mark-sent" data-ref="${esc(r.ref)}" data-name="${esc(r.name)}" data-form="${isForm ? 1 : ''}">${isForm ? 'I submitted it' : 'I sent it'}</button>
         </div>
       </div>
       ${r.subject ? `<div class="muted" style="font-size:12px;margin-bottom:6px"><b>Subject:</b> ${esc(r.subject)}</div>` : ''}
@@ -496,8 +496,8 @@ async function viewRemovals() {
           <div class="meta">${esc(f.label.replace(/_/g, ' '))} &middot; ${esc(f.ref)} &middot; to ${esc(f.to)}</div>
         </div>
         <div class="row">
-          <a class="btn small primary" target="_blank" rel="noopener" href="${esc(gmail)}">Open in Gmail</a>
-          <button class="btn small" data-act="mark-sent" data-ref="${esc(f.name)}" data-name="${esc(f.broker)}">Mark sent</button>
+          <a class="btn small primary" target="_blank" rel="noopener noreferrer" href="${esc(gmail)}">Open in Gmail</a>
+          <button class="btn small" data-act="mark-sent" data-ref="${esc(f.name)}" data-name="${esc(f.broker)}">I sent it</button>
         </div>
       </div>
       ${f.subject ? `<div class="muted" style="font-size:12px;margin-bottom:6px"><b>Subject:</b> ${esc(f.subject)}</div>` : ''}
@@ -514,9 +514,9 @@ async function viewRemovals() {
   ${!consent ? `
   <div class="banner">
     <div>
-      <b>Before the first batch of letters</b>
-      <p>Some of these companies may not have you yet. A letter gives them your name and email address so they can find and delete your record. That is how every batch on this list works.</p>
-      <button class="btn primary" data-act="accept-consent">I understand, enable drafting</button>
+      <b>Before your first letter or form</b>
+      <p>Some of these companies may not have you yet. A letter or a form gives them your name and email address, and a form may ask for more, so they can find and delete your record. Nothing is shared until you send the letter or submit the form yourself.</p>
+      <button class="btn primary" data-act="accept-consent">I understand, let me prepare requests</button>
     </div>
   </div>` : ''}
 
@@ -537,7 +537,7 @@ async function viewRemovals() {
       <div class="row">
         <label class="field">How many<input id="r-flimit" type="number" min="1" max="50" value="5" style="width:90px"></label>
         <label class="field">Category<select id="r-ftype"><option value="">All</option>${types.map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join('')}</select></label>
-        <button class="btn primary" data-act="draft-forms" style="align-self:flex-end">Write form sheets</button>
+        <button class="btn primary" data-act="draft-forms" ${consent ? '' : 'disabled'} style="align-self:flex-end">Write form sheets</button>
       </div>
     </div>
   </div>
@@ -644,7 +644,7 @@ async function viewBrokers() {
     <details>
       <summary style="cursor:pointer;font-weight:600;font-size:13px">In Optery's directory but not in your list (${cov.optery.only_theirs_count})</summary>
       <div class="row" style="gap:6px;margin-top:8px;max-height:220px;overflow:auto">
-        ${cov.optery.only_theirs.map(x => `<a class="pill" href="${esc(x.href || '#')}" target="_blank" rel="noopener" title="${esc(x.type || '')}">${esc(x.name)}</a>`).join('')}
+        ${cov.optery.only_theirs.map(x => `<a class="pill" href="${esc(x.href || '#')}" target="_blank" rel="noopener noreferrer" title="${esc(x.type || '')}">${esc(x.name)}</a>`).join('')}
       </div>
     </details>
   </div>` : ''}
@@ -687,7 +687,7 @@ async function viewBrokers() {
             ${cov.gaps.candidates.map(c => `<tr>
               <td class="name-cell"><b>${esc(c.name)}</b>${c.dishonorable ? ' <span class="pill refused" title="Optery lists this broker as dishonorable: expects obstruction">DDB</span>' : ''}<small>${esc(c.domain || '')}</small></td>
               <td class="muted">${esc(c.type || '')}</td>
-              <td class="muted">${esc(c.email || '-')}${c.opt_out_url ? ` <a href="${esc(c.opt_out_url)}" target="_blank" rel="noopener">form</a>` : ''}</td>
+              <td class="muted">${esc(c.email || '-')}${c.opt_out_url ? ` <a href="${esc(c.opt_out_url)}" target="_blank" rel="noopener noreferrer">form</a>` : ''}</td>
               <td class="muted">${esc(c.tier || '')}</td>
               <td class="right">${c.email ? `<button class="btn small" data-act="add-gap" data-name="${esc(c.name)}" data-email="${esc(c.email)}" data-website="${esc(c.website || '')}">Add</button>` : '<span class="muted">no email</span>'}</td>
             </tr>`).join('')}
@@ -715,7 +715,7 @@ function stepHtml(r) {
   const done = STATE.opened.has(mark);
   const link = (url, text) => `<a class="btn ${done ? '' : 'primary'}" target="_blank" rel="noopener noreferrer" href="${esc(url)}" data-opened="${esc(mark)}">${esc(text)}</a>`;
   const letter = s.letter || { to: r.email, subject: r.subject, body: r.body, name: r.ref };
-  const sent = text => `<button class="btn ${done || (s.act === 'form' && !s.url) ? 'primary' : ''}" data-act="mark-sent" data-ref="${esc(letter.name)}" data-name="${esc(r.name)}">${text}</button>`;
+  const sent = text => `<button class="btn ${done || (s.act === 'form' && !s.url) ? 'primary' : ''}" data-act="mark-sent" data-ref="${esc(letter.name)}" data-name="${esc(r.name)}" data-form="${s.act === 'form' ? 1 : ''}">${text}</button>`;
   let buttons = '';
   let after = '';
   if (s.act === 'compose') {
@@ -724,8 +724,8 @@ function stepHtml(r) {
       <a class="btn ghost" href="${esc(mail.app)}" data-opened="${esc(mark)}">Mail app</a><button class="btn ghost" data-act="copy-letter">Copy</button>`;
     after = `<p class="muted" style="margin:12px 0 4px"><b>To:</b> ${esc(letter.to)}<br><b>Subject:</b> ${esc(letter.subject)}</p><pre>${esc(letter.body)}</pre>`;
   } else if (s.act === 'form') {
-    buttons = `${s.url ? link(s.url, 'Open their form') : ''}${sent('I submitted it')}<button class="btn ghost" data-act="copy-letter">Copy</button>`;
-    after = `<pre>${esc(letter.body)}</pre>`;
+    buttons = `${s.url ? link(s.url, 'Open their form') : ''}${sent('I submitted it')}<button class="btn ghost" data-act="copy-letter">Copy my answers</button>`;
+    after = `<p class="muted" style="margin:12px 0 8px">Opening the form does not submit it. The app records it only when you say that you did.</p><pre>${esc(letter.body)}</pre>`;
   } else if (s.act === 'look') {
     buttons = s.url ? link(s.url, s.button) : '';
     after = `<p style="margin:14px 0 8px"><b>What did you see?</b></p>${verdictHtml(r)}`;
@@ -750,14 +750,14 @@ async function openBroker(key) {
   const snaps = (r.snapshots || []).map(s => `
     <div style="margin-top:10px">
       <div class="muted" style="font-size:12px">${esc(s.kind)} &middot; ${esc(fmtDate(s.ts))}${s.note ? ' &middot; ' + esc(s.note) : ''}</div>
-      <a href="/shots/${esc(s.path.split('/').pop())}" target="_blank" rel="noopener">
+      <a href="/shots/${esc(s.path.split('/').pop())}" target="_blank" rel="noopener noreferrer">
         <img class="shot" src="/shots/${esc(s.path.split('/').pop())}" alt="screenshot for ${esc(r.name)}">
       </a>
     </div>`).join('');
-  const logs = (r.log || []).slice().reverse().map(l => `<li>${esc(typeof l === 'string' ? l : (l.text || ''))}</li>`).join('');
+  const logs = (r.log || []).slice().reverse().map(l => `<li><span class="grow">${esc(l)}</span></li>`).join('');
   $('#drawer').innerHTML = `
     <div class="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-name">
-      <div class="spread">
+      <div class="drawer-head">
         <div>
           <h2 id="drawer-name" tabindex="-1">${esc(r.name)}</h2>
           <div class="sub">${esc(r.type)} &middot; ${esc(r.key)}</div>
@@ -768,45 +768,20 @@ async function openBroker(key) {
         <span class="muted">${esc(r.words || '')}</span></div>
       ${stepHtml(r)}
 
-      <dl class="kv">
-        <dt>Website</dt><dd>${r.website ? esc(r.website.split(';')[0]) : '--'}</dd>
-        <dt>Privacy page</dt><dd>${r.privacy_url ? `<a href="${esc(r.privacy_url)}" target="_blank" rel="noopener noreferrer">${esc(r.privacy_url)}</a>` : '--'}</dd>
-        <dt>Email</dt><dd>${r.email ? esc(r.email) : '<span class="muted">none, web form only</span>'}</dd>
-        <dt>How to opt out</dt><dd>${esc((r.ways || []).join(', '))}</dd>
-        <dt>Request</dt><dd>${r.ref ? esc(r.ref) : '--'}${r.sent_at ? ' &middot; sent ' + esc(fmtDate(r.sent_at)) : ''}${r.due_at ? ' &middot; reply due ' + esc(fmtDate(r.due_at)) : ''}</dd>
-        <dt>Verdict</dt><dd>${r.verdict ? esc(r.verdict) + ` <span class="muted">(${{ optery: 'from an Optery report', assistant: 'recorded by an assistant, not checked by you' }[r.verdict_by] || 'set by you'}, ${esc(fmtDate(r.verdict_at))})</span>` : '<span class="muted">not checked by you</span>'}</dd>
-        ${r.suggestion ? `<dt>Scan hint</dt><dd>${esc(r.suggestion_why)} <span class="muted">(${esc(fmtDate(r.suggestion_at))}, not a result)</span></dd>` : ''}
-      </dl>
-
-      <div class="row">
-        ${r.search_url && r.step.act !== 'look' ? `<a class="btn" href="${esc(r.search_url)}" target="_blank" rel="noopener">Open search results</a>` : ''}
-        <button class="btn" data-act="shot" data-key="${esc(r.key)}">Capture screenshot</button>
-      </div>
-      ${r.search_url ? `<p class="muted" style="font-size:11px;margin:8px 0 0">Search links are best effort: brokers change them. If it fails, search the broker's own site.</p>` : ''}
-
+      <section class="level" aria-labelledby="level-2">
+      <h3 id="level-2">Record what happened</h3>
       ${r.step.act !== 'look' ? `
-      <div class="section-title">Looked yourself? Record what you saw</div>
+      <div class="section-title">Looked yourself? What did you see?</div>
       ${verdictHtml(r)}` : ''}
-
-      ${r.body && ['compose', 'form'].indexOf(r.step.act) < 0 ? `
-      <div class="section-title">The letter for ${esc(r.name)}</div>
-      <p class="muted" style="margin:0 0 4px"><b>Subject:</b> ${esc(r.subject || '')}</p><pre class="letter">${esc(r.body)}</pre>` : ''}
-
-      <div class="section-title">Proof</div>
-      <div class="row">
-        <button class="btn small" data-act="after-shot" data-key="${esc(r.key)}" data-kind="before">Capture "before" shot</button>
-        <button class="btn small" data-act="after-shot" data-key="${esc(r.key)}" data-kind="after">Capture "after" shot</button>
-      </div>
-
-      ${r.ref ? `
-      <div class="section-title">Broker replied?</div>
+      ${r.sent_at ? `
+      <div class="section-title">Did they reply?</div>
       ${STATE.lastReply && STATE.lastReply.ref === r.ref ? `
       <div class="banner"><div>
         <b>Read as: ${esc(STATE.lastReply.kind)}</b>
         <p>${esc(STATE.lastReply.meaning)}</p>
         ${STATE.lastReply.answer ? `<p>The engine drafted an answer ("${esc((STATE.lastReply.answer.subject || '').slice(0, 90))}"). It is in <b>Follow-ups waiting to send</b>.</p>` : ''}
       </div></div>` : ''}
-      <textarea id="reply-text" rows="4" placeholder="Paste what the broker wrote. The engine reads it: tells you what it means, updates the request, drafts any answer. Nothing is sent from here."></textarea>
+      <textarea id="reply-text" rows="4" style="width:100%" aria-label="Their reply" placeholder="Paste what the broker wrote. The engine reads it: tells you what it means, updates the request, drafts any answer. Nothing is sent from here."></textarea>
       <div class="row" style="margin-top:8px">
         <button class="btn small" data-act="read-reply" data-ref="${esc(r.ref)}">Read reply</button>
       </div>` : ''}
@@ -818,22 +793,48 @@ async function openBroker(key) {
         <button class="btn small" data-act="outcome" data-ref="${esc(r.ref)}" data-outcome="no_record">They hold nothing</button>
         <button class="btn small danger" data-act="outcome" data-ref="${esc(r.ref)}" data-outcome="refused">Refused</button>
       </div>` : ''}
+      ${r.step.act === 'look' && !r.sent_at ? '<p class="muted">Nothing else to record yet.</p>' : ''}
+      </section>
 
-      <div class="section-title">Proof snapshots</div>
-      ${snaps || '<div class="muted" style="font-size:13px">No screenshots yet. Capture one to prove what the site showed.</div>'}
+      <section class="level" aria-labelledby="level-3">
+      <h3 id="level-3">Details and proof</h3>
+      <dl class="kv">
+        <dt>Website</dt><dd>${r.website ? esc(r.website.split(';')[0]) : '--'}</dd>
+        <dt>Privacy page</dt><dd>${r.privacy_url ? `<a href="${esc(r.privacy_url)}" target="_blank" rel="noopener noreferrer">${esc(r.privacy_url)}</a>` : '--'}</dd>
+        <dt>Email</dt><dd>${r.email ? esc(r.email) : '<span class="muted">none, web form only</span>'}</dd>
+        <dt>How to opt out</dt><dd>${esc((r.ways || []).join(', '))}</dd>
+        <dt>Request</dt><dd>${r.ref ? esc(r.ref) : '--'}${r.sent_at ? ' &middot; sent ' + esc(fmtDate(r.sent_at)) : ''}${r.due_at ? ' &middot; reply due ' + esc(fmtDate(r.due_at)) : ''}</dd>
+        <dt>Verdict</dt><dd>${r.verdict ? esc(r.verdict) + ` <span class="muted">(${{ optery: 'from an Optery report', assistant: 'recorded by an assistant, not checked by you' }[r.verdict_by] || 'set by you'}, ${esc(fmtDate(r.verdict_at))})</span>` : '<span class="muted">not checked by you</span>'}</dd>
+        ${r.suggestion ? `<dt>Scan hint</dt><dd>${esc(r.suggestion_why)} <span class="muted">(${esc(fmtDate(r.suggestion_at))}, not a result)</span></dd>` : ''}
+      </dl>
+      ${r.search_url && r.step.act !== 'look' ? `<p><a href="${esc(r.search_url)}" target="_blank" rel="noopener noreferrer">Open search results</a> <span class="muted">Best effort: brokers change these links.</span></p>` : ''}
+
+      ${r.body && ['compose', 'form'].indexOf(r.step.act) < 0 ? `
+      <div class="section-title">The letter for ${esc(r.name)}</div>
+      <p class="muted" style="margin:0 0 4px"><b>Subject:</b> ${esc(r.subject || '')}</p><pre class="letter">${esc(r.body)}</pre>` : ''}
+
+      <div class="section-title">Pictures</div>
+      <div class="row">
+        <button class="btn small ghost" data-act="after-shot" data-key="${esc(r.key)}" data-kind="before">Take a "before" picture</button>
+        <button class="btn small ghost" data-act="after-shot" data-key="${esc(r.key)}" data-kind="after">Take an "after" picture</button>
+        <button class="btn small ghost" data-act="shot" data-key="${esc(r.key)}">Take a picture</button>
+      </div>
+      ${snaps || '<div class="muted" style="font-size:13px">No pictures yet. Take one to prove what the site showed.</div>'}
 
       <div class="section-title">Request history</div>
       ${logs ? `<ul class="feed">${logs}</ul>` : '<div class="muted" style="font-size:13px">No requests recorded for this broker.</div>'}
 
       <div class="section-title">Note</div>
-      <textarea id="b-note" rows="2" style="width:100%" placeholder="Anything worth remembering">${esc(r.note || '')}</textarea>
+      <textarea id="b-note" rows="2" style="width:100%" aria-label="Note" placeholder="Anything worth remembering">${esc(r.note || '')}</textarea>
       <div class="row" style="margin-top:8px">
-        <button class="btn small" data-act="save-note" data-key="${esc(r.key)}">Save note</button>
-        <button class="btn small danger" data-act="skip" data-text="${esc(r.name)}">Skip broker</button>
+        <button class="btn small ghost" data-act="save-note" data-key="${esc(r.key)}">Save note</button>
+        <button class="btn small ghost" data-act="skip" data-text="${esc(r.name)}">Skip this broker</button>
       </div>
+      </section>
     </div>`;
   STATE.letter = r.step.letter || r;
   $('#drawer').classList.remove('hidden');
+  document.body.classList.add('locked');            // the page behind does not scroll
   $('main').inert = $('.topbar').inert = true;      // the keyboard stays in the panel
   $('#drawer-name').focus();
 }
@@ -842,6 +843,7 @@ function closeDrawer() {
   if ($('#drawer').classList.contains('hidden')) return;
   $('#drawer').classList.add('hidden');
   $('#drawer').innerHTML = '';
+  document.body.classList.remove('locked');
   $('main').inert = $('.topbar').inert = false;
   const from = $$('#view [data-act="open-broker"]').find(b => b.dataset.key === STATE.drawerKey);
   STATE.drawerKey = null;
@@ -952,9 +954,12 @@ async function act(name, node, ev) {
       return reload();
     }
     if (name === 'mark-sent') {
-      if (!confirm(`Did you really send this to ${node.dataset.name}?\n\nMarking it as sent starts their reply deadline.`)) return;
+      const form = node.dataset.form === '1';
+      if (!confirm(form
+        ? `Did you submit the form for ${node.dataset.name} yourself, on their website?\n\nOpening the form or preparing your answers does not count. Choose OK only if you pressed submit there. It starts their reply deadline.`
+        : `Did you send this to ${node.dataset.name} yourself?\n\nOpening the letter in Gmail does not count. Choose OK only if you pressed send. It starts their reply deadline.`)) return;
       await api('/api/sent', { refs: [node.dataset.ref], confirmed: 1 });
-      toast('Marked as sent. The engine starts its reply clock.');
+      toast(form ? 'Recorded as submitted. Their reply deadline starts now.' : 'Recorded as sent. Their reply deadline starts now.');
       closeDrawer();
       return reload();
     }

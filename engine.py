@@ -235,9 +235,7 @@ def requests():
                 'log': request.get('log', []),
                 'answers': len(request.get('answers', []) or []),
             }
-            previous = out.get(key)
-            if previous is None or (item['sent_at'], item['ref']) > (previous['sent_at'], previous['ref']):
-                out[key] = item
+            out[key] = item         # they are kept in the order they were written, so the last one is the current one
         return out
 
 
@@ -291,9 +289,10 @@ def followups():
         state = storage.load()
         out = []
         for item in records.unsent(state):
-            if item['label'] == 'request':
+            key = state['requests'][item['ref']]['broker']
+            if item['label'] == 'request' or key in state.get('skip', ()):
                 continue
-            out.append({'ref': item['ref'], 'label': item['label'], 'to': item['to'], 'broker': item['broker'],
+            out.append({'ref': item['ref'], 'key': key, 'label': item['label'], 'to': item['to'], 'broker': item['broker'],
                         'subject': item['subject'], 'body': item['body'],
                         'name': item['ref'] + ':' + item['label']})
         return out

@@ -11,34 +11,33 @@ because each item relies on the ones before it.
 | --- | --- |
 | Correct results and a safe local app (fixes 1 to 20) | Done |
 | Redirects, sent letters and assistant limits | Done |
-| Dashboard that shows your next actions | In review, in its own pull request |
+| Dashboard that answers three questions, within three clicks | Done |
 | First 15 sites, checked by hand | Next |
 | Everything under "Later" | Not started |
 
 ## Next
 
-1. **Next-actions dashboard.** It answers "what should I do now?" and gives each
-   broker one main button. Tables fit on a phone.
-   *Done when:* every status leads to one clear step or says why there is none.
-2. **First-batch checklist.** The 15 sites in the master plan, each with its
+1. **First-batch checklist.** The 15 sites in the master plan, each with its
    route, its verification type and the date somebody last checked it. Sites that
    refuse Ohio residents are labeled.
    *Done when:* all 15 routes have a checked date.
-3. **Practice mode and pause.** A clear banner, invented people only, and one
+2. **Practice mode and pause.** A clear banner, invented people only, and one
    switch that stops the daily job and the scans.
    *Done when:* a test proves that practice mode opens no broker page.
 
 ## Later, in this order
 
-4. **Listing records.** Save the exact link and what it shows, then recheck that
+3. **Listing records.** Save the exact link and what it shows, then recheck that
    link instead of a search page.
-5. **Recheck schedule.** Two weeks after a broker says it is done, monthly for
-   three months, then every four months.
-6. **Complaint packet.** One PDF with letters, dates and screenshots. You file it.
-7. **Export and delete a person,** including screenshots and backups.
-8. **Form helper.** A visible browser that fills in the form and stops before
+4. **Recheck schedule.** Two weeks after a broker says it is done, monthly for
+   three months, then every four months. It also brings "remind me later" for
+   requests that cannot move now.
+5. **Complaint packet.** One PDF with letters, dates and screenshots, and where to
+   complain. You file it.
+6. **Export and delete a person,** including screenshots and backups.
+7. **Form helper.** A visible browser that fills in the form and stops before
    submit.
-9. **Mailbox reading** with the engine's `inbox` command, once pasted replies
+8. **Mailbox reading** with the engine's `inbox` command, once pasted replies
    work well.
 
 ## Not planned

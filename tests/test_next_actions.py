@@ -188,7 +188,7 @@ class NothingIsOutOfReach(Web):
         state = engine.load()
         state['requests'][made['ref']]['log'] = [f'line {n}' for n in range(12)]
         engine.save(state)
-        self.assertEqual(len(engine.requests()[made['broker']]['log']), 12)
+        self.assertEqual(len(self.ask('GET', '/api/broker?key=' + made['broker'])[1]['log']), 12)
 
     def test_every_gap_candidate(self):
         self.person()
