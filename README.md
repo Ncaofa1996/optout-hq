@@ -84,6 +84,8 @@ when you no longer need them: they hold the same personal history.
 | `vendor/fuck_data_brokers/` | Unmodified upstream engine, LICENSE kept (commit in `vendor/UPSTREAM.md`) |
 | `first_batch.py` | The first 15 sites, and which ones leave out your state |
 | `steps.py` | The next step for every broker, and the dashboard's answers |
+| `lookup.py` | Look yourself up: which sites still need an answer, and what the answers add up to |
+| `optery_report.py`, `pdf_text.py` | Read an Optery Exposure Report and match its sites to the broker list |
 | `docs/` | The master plan, the design of the dashboard and the test record of the first 15 sites |
 | `tests/` | Tests for the safety rules; `OPTOUT_HQ_DATA` points them at a temporary folder |
 | `data_sources/` | Captured third-party lists (EasyOptOuts sites, Optery directory) |
@@ -93,6 +95,11 @@ when you no longer need them: they hold the same personal history.
 
 - **Dashboard**: what needs my attention, what was completed, and what is next. No
   information is more than three clicks away.
+- **Look yourself up**: the first step. It takes the 25 people-search sites with a search
+  page one at a time. You open the page in your own browser, answer any human check there,
+  and say if you are listed. "I'm listed" puts the company on your removal list. A company
+  that runs several sites counts as clear only when all of them are. You can also add what an
+  Optery Exposure Report found (see below).
 - **First 15**: the sites where strangers are most likely to find you, with your own dated
   check of each. You open the pages; the app fills in and submits nothing.
 - **Profile**: name, email, city, state, place (which privacy law the letters cite).
@@ -198,6 +205,14 @@ picture is kept.
 
 ## Optery account and reports
 
+**In the app:** open *Look yourself up*, then *Add results from an Optery report*, and choose
+the Exposure Report (PDF) or paste its text. `optery_report.py` looks for lines that are
+exactly the name or address of a broker on the list, shows them, and adds only the ones you
+leave ticked. The file is read on this computer and is not kept. `pdf_text.py` reads the PDF
+with the standard library. It cannot read a protected PDF, or one that holds only pictures.
+
+**Older reports, prepared by hand:**
+
 The paid Optery dashboard (app.optery.com) sits behind a reCAPTCHA that fails in
 headless automation ("Unable to validate captcha"). Logging in requires a real
 browser window. The public directory above needs no login.
@@ -213,7 +228,7 @@ Three Optery PDFs are parsed into `data_sources/optery_reports/parsed.json`
 
 The dashboard shows that history and an **Import into tracking** button
 (`POST /api/optery/apply`): exposed items become `found` verdicts, the May
-removals become `clear`, each with the report date in the note. A verdict you set
+removals become `clear`, each with the report date in the note. Nothing is imported unless you press it. A verdict you set
 yourself is kept. Without the private reports folder, the card is not shown. Names that do
 not match a broker in the list are shown as unmatched rather than guessed.
 

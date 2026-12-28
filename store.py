@@ -54,13 +54,18 @@ CREATE TABLE IF NOT EXISTS site_checks (
     submitted_at REAL,
     note TEXT
 );
+CREATE TABLE IF NOT EXISTS lookups (
+    site TEXT PRIMARY KEY,
+    at REAL NOT NULL,
+    answer TEXT NOT NULL
+);
 """
 
 
 # Columns added since the first version. Older databases get them on opening.
 ADDED = {'verdict_by': 'TEXT', 'suggestion': 'TEXT', 'suggestion_at': 'REAL', 'suggestion_why': 'TEXT'}
 SCAN_NOTE = 'auto scan: '
-VERSION = 4      # raise this, and add a step to _upgrade, whenever saved data changes shape
+VERSION = 5      # raise this, and add a step to _upgrade, whenever saved data changes shape
 
 
 def _db_path():
@@ -275,6 +280,17 @@ def set_site_note(site, note):
     with LOCK, _open() as conn:
         conn.execute("INSERT INTO site_checks (site, at, result, note) VALUES (?, 0, '', ?) "
                      'ON CONFLICT(site) DO UPDATE SET note = excluded.note', (site, note))
+
+
+def lookups():
+    """What the person saw on each search page: {site: {answer, at}}."""
+    with LOCK, _open() as conn:
+        return {r['site']: dict(r) for r in conn.execute('SELECT * FROM lookups')}
+
+
+def set_lookup(site, answer):
+    with LOCK, _open() as conn:
+        conn.execute('INSERT OR REPLACE INTO lookups (site, at, answer) VALUES (?,?,?)', (site, time.time(), answer))
 
 
 def add_scan(checked, found, blocked, note=''):
