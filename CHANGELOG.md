@@ -6,6 +6,37 @@ are grouped by the date they reached `main`. What comes next is in the
 
 ## 28 December 2026
 
+### Dashboard ([#6](https://github.com/Ncaofa1996/optout-hq/pull/6))
+
+The reasoning is in the [design document](docs/design/next-actions-dashboard.md).
+
+Added
+
+- Three answers on the dashboard: what needs my attention, what was completed and what is
+  next. `steps.py` gives every broker one next step, or says why there is none.
+- One main button in the broker panel, with everything else in quieter levels below it.
+- A full history page, page numbers and a broker search. No information is more than three
+  clicks away.
+
+Changed
+
+- The sharing notice now also comes before form sheets, not only before letters.
+- Confirmations name the broker and say that opening a letter or form does not count.
+- Pages fit a phone. Tables become cards.
+- A pull request is tested once per change instead of twice.
+
+Fixed
+
+- A new letter to a broker you wrote to long ago was hidden behind the old request.
+- Forms that became the way on after a bounced letter showed as "Not started".
+- The request history in the broker panel was always empty.
+- A skipped broker's reminder was still offered for sending.
+- Some privacy links were broken, and an error could replace a button's text.
+
+Security
+
+- A link such as `https://broker.com@other.site` is no longer accepted.
+
 ### Safety ([#4](https://github.com/Ncaofa1996/optout-hq/pull/4))
 
 - The app's Chrome reaches the web only through `guard.py`, which checks every

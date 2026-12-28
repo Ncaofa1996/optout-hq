@@ -24,6 +24,7 @@ import engine
 import people
 import search_urls
 import shots
+import steps
 import store
 
 ROOT = Path(__file__).resolve().parent
@@ -60,6 +61,10 @@ IN_PROGRESS_STATES = ('sent', 'acknowledged', 'answered', 'answer_waiting',
                       'form_blocked', 'form_followup')
 WAITING_STATES = ('sent', 'acknowledged', 'answered')
 VERDICTS = ('found', 'clear', 'reappeared')
+NOTICE_FIRST = 'Accept the sharing notice on the Removals page first: a request tells brokers your name and email.'
+FINISHED = ('sent', 'reply', 'outcome', 'verdict')      # history that means a step was completed, not only prepared
+SAW = {'found': 'found your listing', 'clear': 'did not find you', 'reappeared': 'found you listed again'}
+SAID = {'done': 'says it deleted your data', 'no_record': 'says it holds nothing', 'refused': 'refused'}
 
 
 def derive_status(req, extra):
@@ -75,8 +80,10 @@ def derive_status(req, extra):
             return 'still_listed'
         if looked and verdict == 'clear' and state in ('done', 'suppressed'):
             return 'verified'
+        if req['form']:             # also a form that became the way on after a letter bounced or a reminder
+            return 'form_ready'
         if state == 'draft':
-            return 'form_ready' if req['form'] else 'draft'
+            return 'draft'
         if state in IN_PROGRESS_STATES:
             return 'in_progress'
         if state == 'done':
@@ -105,6 +112,10 @@ def collect():
     snaps = {}
     for shot in store.snapshots():
         snaps.setdefault(shot['broker'], []).append(shot)
+    consent = engine.consent_given()
+    letters = {}
+    for item in engine.followups():
+        letters.setdefault(item['key'], item)
     now = time.time()
     rows = []
     for broker in brokers:
@@ -120,6 +131,8 @@ def collect():
                           or status == 'reappeared',
             'ref': req['ref'] if req else None,
             'words': req['words'] if req else '',
+            'state': req['state'] if req else '',
+            'reminded': req['reminded'] if req else 0,
             'sent_at': req['sent_at'] if req else 0,
             'due_at': req['due_at'] if req else 0,
             'overdue': bool(req and req['state'] in WAITING_STATES and req['due_at'] and req['due_at'] < now),
@@ -137,6 +150,8 @@ def collect():
             'photo': snaps[key][0]['path'].rsplit('/', 1)[-1] if snaps.get(key) else None,
             'search_url': search_urls.build_search_url(profile or {}, broker),
         })
+        rows[-1]['privacy_url'] = steps.web_address(broker['rights_url']) or steps.web_address(broker['website'])
+        rows[-1]['step'] = steps.next_step(rows[-1], consent, letters.get(key))
     return profile, rows
 
 
@@ -171,6 +186,9 @@ def overview():
         'consent': engine.consent_given(),
         'mail_configured': engine.mail_configured(),
         'kpis': kpis,
+        'attention': steps.attention(rows),
+        'done': store.events(5, FINISHED),
+        'upcoming': steps.upcoming(rows, bool(kpis['scanned']), SCAN['running']),
         'pipeline': [
             {'key': 'verified', 'label': 'Verified gone', 'count': counts['verified']},
             {'key': 'claimed', 'label': 'Broker says removed', 'count': counts['claimed']},
@@ -202,6 +220,13 @@ def filtered_rows(params):
         rows = [r for r in rows if r['type'] == typ]
     if status:
         rows = [r for r in rows if r['status'] == status]
+    group = (params.get('group', [''])[0] or '').strip()
+    if group == 'waiting':
+        rows = [r for r in rows if steps.waiting(r)]
+    elif group == 'asked':
+        rows = [r for r in rows if r['sent_at']]
+    elif group:
+        rows = [r for r in rows if r['step']['group'] == group]
     order = {'exposed': 0, 'still_listed': 0, 'reappeared': 1, 'review': 1, 'draft': 2, 'form_ready': 3,
              'in_progress': 4, 'claimed': 5, 'opted_out': 5, 'verified': 5, 'no_record': 6, 'refused': 7, 'bounced': 8, 'id_wall': 9, 'clear': 10, 'new': 11, 'skipped': 12}
     rows.sort(key=lambda r: (order.get(r['status'], 99), r['name'].lower()))
@@ -210,7 +235,7 @@ def filtered_rows(params):
     total = len(rows)
     page_rows = rows[(page - 1) * size: page * size]
     if params.get('with_body', [''])[0] != '1':
-        page_rows = [{k: v for k, v in r.items() if k not in ('body', 'subject')} for r in page_rows]
+        page_rows = [{k: v for k, v in r.items() if k not in ('body', 'subject', 'step')} for r in page_rows]
     return {'total': total, 'page': page, 'size': size, 'rows': page_rows}
 
 
@@ -272,6 +297,10 @@ def _scan(targets, profile):
         with SCAN_LOCK:
             SCAN['running'] = False
             SCAN['current'] = ''
+
+
+def broker_name(key):
+    return next((b['name'] for b in engine.catalogue() if b['key'] == key), key)
 
 
 def broker_sites(row):
@@ -515,7 +544,10 @@ class Handler(BaseHTTPRequestHandler):
                 row = next((r for r in rows if r['key'] == key), None)
                 if not row:
                     return self._json({'error': 'unknown broker'}, 404)
-                return self._json({**row, 'snapshots': store.snapshots(key)})
+                return self._json({**row, 'snapshots': store.snapshots(key), 'log': engine.requests().get(key, {}).get('log', [])})
+            if path == '/api/history':
+                page = max(1, int(params.get('page', ['1'])[0] or 1))
+                return self._json({'total': store.event_count(), 'page': page, 'size': 100, 'events': store.events(100, (), (page - 1) * 100)})
             if path == '/api/scan':
                 with SCAN_LOCK:
                     return self._json({k: v for k, v in SCAN.items() if k != 'log'} | {'log': SCAN['log'][-10:]})
@@ -534,10 +566,11 @@ class Handler(BaseHTTPRequestHandler):
                 data['optery'] = coverage.compare_optery(rows)
                 data['deleteme'] = coverage.compare_deleteme(rows)
                 import gap
-                g = gap.gaps(rows)
-                if g.get('available'):
-                    g['candidates'] = g['candidates'][:120]
-                data['gaps'] = g
+                data['gaps'] = gap.gaps(rows)
+                for item in data['gaps'].get('candidates', []):
+                    item['opt_out_url'] = steps.web_address(item['opt_out_url'])
+                for item in data['optery'].get('only_theirs', []):
+                    item['href'] = steps.web_address(item['href'])
                 return self._json(data)
             if path == '/api/optery':
                 import optery_history
@@ -589,16 +622,29 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({'profile': profile, 'optery_applied': applied})
             if path == '/api/consent':
                 engine.give_consent()
-                store.add_event('consent', 'Accepted the warning before the first batch of letters')
+                store.add_event('consent', 'Accepted the sharing notice')
                 return self._json({'ok': True})
             if path == '/api/letters':
                 if not engine.consent_given():
-                    return self._json({'error': 'Confirm the warning first: these letters tell brokers your name and email.'}, 409)
+                    return self._json({'error': NOTICE_FIRST}, 409)
                 made = engine.draft_letters(int(body.get('limit') or 20), body.get('kind', ''), body.get('match', ''))
                 for item in made:
                     store.add_event('draft', f"Letter drafted for {item['name']}", broker=item['broker'], ref=item['ref'])
                 return self._json({'made': made, 'count': len(made)})
+            if path == '/api/start':
+                row = next((r for r in collect()[1] if r['key'] == body.get('key')), None)
+                if not row:
+                    return self._json({'error': 'unknown broker'}, 404)
+                if not engine.consent_given():
+                    return self._json({'error': NOTICE_FIRST}, 409)
+                item = engine.start_request(row['key'])
+                if not item:
+                    return self._json({'error': 'The app cannot write to this broker now. Use their own privacy page.'}, 409)
+                store.add_event('draft', f"{'Letter drafted' if row['email'] else 'Form sheet written'} for {item['name']}", broker=item['broker'], ref=item['ref'])
+                return self._json(item)
             if path == '/api/forms':
+                if not engine.consent_given():
+                    return self._json({'error': NOTICE_FIRST}, 409)
                 made = engine.draft_forms(int(body.get('limit') or 10), body.get('kind', ''), body.get('match', ''))
                 for item in made:
                     store.add_event('draft', f"Form sheet written for {item['name']}", broker=item['broker'], ref=item['ref'])
@@ -610,8 +656,12 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json({'error': 'Choose the letters you sent.'}, 400)
                 if body.get('confirmed') != len(refs):
                     return self._json({'error': 'Confirm how many letters you sent.'}, 400)
+                names = {r['ref']: r for r in collect()[1] if r['ref']}
                 done = engine.mark_sent(refs)
-                store.add_event('sent', f'Marked {len(done)} request(s) as sent')
+                for ref in refs:
+                    row = names.get(str(ref).partition(':')[0]) or {}
+                    what = 'submitted the form for' if row.get('form') and ':' not in str(ref) else 'sent a request to'
+                    store.add_event('sent', f"You {what} {row.get('name', ref)}", broker=row.get('key'), ref=row.get('ref'))
                 return self._json({'done': done})
             if path == '/api/skip':
                 done = engine.skip_broker(body.get('text', ''), bool(body.get('undo')))
@@ -621,7 +671,7 @@ class Handler(BaseHTTPRequestHandler):
                 if verdict not in VERDICTS:
                     return self._json({'error': 'verdict must be found, clear or reappeared'}, 400)
                 store.set_verdict(key, verdict, body.get('note'))
-                store.add_event('verdict', f"Marked {key} as {verdict}", broker=key)
+                store.add_event('verdict', f"You looked at {broker_name(key)} and {SAW[verdict]}", broker=key)
                 return self._json({'ok': True})
             if path == '/api/note':
                 store.set_note(body.get('key', ''), body.get('note', ''))
@@ -659,7 +709,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(scan_start(int(body.get('limit') or 10)))
             if path == '/api/reply':
                 result = engine.read_reply(body.get('ref', ''), body.get('text', ''))
-                store.add_event('reply', f"Read reply for {result.get('ref')}: {result.get('kind')}", ref=result.get('ref'))
+                row = next((r for r in collect()[1] if r['ref'] == result.get('ref')), {})
+                store.add_event('reply', f"Read the reply from {row.get('name', result.get('ref'))}: {result.get('kind')}", broker=row.get('key'), ref=result.get('ref'))
                 return self._json(result)
             if path == '/api/gaps/add':
                 key = engine.add_broker(body.get('name', ''), body.get('email', ''), body.get('website', ''))
@@ -673,7 +724,8 @@ class Handler(BaseHTTPRequestHandler):
                 ref = body.get('ref', '')
                 outcome = body.get('outcome', '')
                 state_word = engine.set_outcome(ref, outcome)
-                store.add_event('outcome', f'Recorded outcome for {ref}: {outcome}', ref=ref)
+                row = next((r for r in collect()[1] if r['ref'] == ref), {})
+                store.add_event('outcome', f"{row.get('name', ref)} {SAID[outcome]}", broker=row.get('key'), ref=ref)
                 return self._json({'ok': True, 'state': state_word})
             if path == '/api/optery/apply':
                 import optery_history

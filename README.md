@@ -25,8 +25,8 @@ hermes mcp add optouthq -- python3 ~/optout-hq/mcp_server.py
 # other clients: add the same command as a stdio MCP server in their config
 ```
 
-The sharing warning before the first letters can only be accepted by you, on the
-Removals page. An assistant cannot draft until you have.
+The sharing notice before the first letters and forms can only be accepted by you, on
+the Removals page. An assistant cannot draft until you have.
 
 Tools: `optout_status`, `optout_profile`, `optout_people`,
 `optout_person`, `optout_person_switch`, `optout_brokers`, `optout_broker`,
@@ -82,13 +82,16 @@ when you no longer need them: they hold the same personal history.
 | `coverage.py` | Compares your list with EasyOptOuts and Optery's public directory |
 | `static/` | Single-page UI (HTML/CSS/JS, hash routing) |
 | `vendor/fuck_data_brokers/` | Unmodified upstream engine, LICENSE kept (commit in `vendor/UPSTREAM.md`) |
-| `docs/` | The master plan |
+| `steps.py` | The next step for every broker, and the dashboard's answers |
+| `docs/` | The master plan and the design of the dashboard |
 | `tests/` | Tests for the safety rules; `OPTOUT_HQ_DATA` points them at a temporary folder |
 | `data_sources/` | Captured third-party lists (EasyOptOuts sites, Optery directory) |
 | `data/` | Runtime: `fdb_home/` engine state, `app.db`, `shots/` |
 
 ## What it does
 
+- **Dashboard**: what needs my attention, what was completed, and what is next. No
+  information is more than three clicks away.
 - **Profile**: name, email, city, state, place (which privacy law the letters cite).
   The place is worked out from the state. Where the engine has no law to quote,
   such as Ohio, `engine.py` gives its "Another US state" letter wording that rests

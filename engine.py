@@ -231,12 +231,11 @@ def requests():
                 'due_at': request.get('due_at') or 0,
                 'via': request.get('via', ''),
                 'form': records.form_waiting(request),
-                'log': request.get('log', [])[-5:],
+                'reminded': request.get('reminded') or 0,
+                'log': request.get('log', []),
                 'answers': len(request.get('answers', []) or []),
             }
-            previous = out.get(key)
-            if previous is None or (item['sent_at'], item['ref']) > (previous['sent_at'], previous['ref']):
-                out[key] = item
+            out[key] = item         # they are kept in the order they were written, so the last one is the current one
         return out
 
 
@@ -261,6 +260,20 @@ def draft_forms(limit=10, kind='', match=''):
                  'name': state['brokers'][r['broker']]['name']} for r in made]
 
 
+def start_request(key):
+    """Write the letter, or the form sheet, for exactly this broker. Returns None when the engine has neither."""
+    with _home(write=True):
+        state = storage.load()
+        _ensure_brokers(state)
+        broker = state['brokers'].get(key)
+        if not broker:
+            raise EngineError('unknown broker')
+        # the full name lets the engine write to classes it leaves out of batches; the key keeps it to this one
+        made = _call(tracker.prepare, state, 1, broker['name'], not broker.get('email'), confirm=lambda: True, keys=[key])
+        storage.save(state)
+        return {'ref': made[0]['ref'], 'broker': key, 'name': broker['name']} if made else None
+
+
 def mark_sent(refs):
     with _home(write=True):
         state = storage.load()
@@ -276,9 +289,10 @@ def followups():
         state = storage.load()
         out = []
         for item in records.unsent(state):
-            if item['label'] == 'request':
+            key = state['requests'][item['ref']]['broker']
+            if item['label'] == 'request' or key in state.get('skip', ()):
                 continue
-            out.append({'ref': item['ref'], 'label': item['label'], 'to': item['to'], 'broker': item['broker'],
+            out.append({'ref': item['ref'], 'key': key, 'label': item['label'], 'to': item['to'], 'broker': item['broker'],
                         'subject': item['subject'], 'body': item['body'],
                         'name': item['ref'] + ':' + item['label']})
         return out
