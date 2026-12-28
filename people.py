@@ -14,6 +14,7 @@ import contextlib
 import json
 import os
 import re
+import shutil
 import threading
 import time
 from pathlib import Path
@@ -22,6 +23,7 @@ ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get('OPTOUT_HQ_DATA') or ROOT / 'data')   # the tests point this at a temporary folder
 REGISTRY = DATA / 'people.json'
 LOCK = threading.RLock()
+os.umask(0o077)      # whatever this app writes, screenshots included, only you can read
 _PINNED = threading.local()
 
 
@@ -41,6 +43,15 @@ def _save(reg):
     tmp = REGISTRY.with_suffix('.tmp')
     tmp.write_text(json.dumps(reg, indent=1, ensure_ascii=False), encoding='utf-8')
     tmp.replace(REGISTRY)
+
+
+def protect():
+    """Close files an earlier version left readable to other accounts on this computer."""
+    if os.name != 'posix' or not DATA.exists():
+        return
+    for path in [DATA, *DATA.rglob('*')]:
+        if not path.is_symlink():
+            path.chmod(0o700 if path.is_dir() else 0o600)
 
 
 def slugify(name):
@@ -127,3 +138,24 @@ def add(name, email, city, region, country, place, email2='', slug=None):
         _save(reg)
         _follow(slug)
         return slug
+
+
+def update(slug, **details):
+    """Keep the list of people in step with an edited profile."""
+    with LOCK:
+        reg = _load()
+        if slug in reg['people']:
+            reg['people'][slug].update(details)
+            _save(reg)
+
+
+def forget(slug, back_to=None):
+    """Undo add() when the rest of setting a person up failed."""
+    with LOCK:
+        reg = _load()
+        reg['people'].pop(slug, None)
+        reg['active'] = back_to
+        _save(reg)
+        if getattr(_PINNED, 'slug', None) is not None:
+            _PINNED.slug = back_to
+        shutil.rmtree(person_dir(slug), ignore_errors=True)
