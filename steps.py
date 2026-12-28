@@ -15,7 +15,7 @@ GROUPS = [
     ('overdue', 'Remind brokers that missed their deadline', 'This writes a reminder for each one. Nothing is sent until you send it.'),
     ('ready', 'Send the letters and forms that are ready', 'They are written. Read each one, send it yourself, then say so here.'),
     ('listed', 'Deal with listings that are still up', 'Somebody can find you on these sites today.'),
-    ('review', 'Look at what the scan noticed', 'A namesake or a dead page can look like an answer, so only you decide.'),
+    ('review', 'Look at what the scan noticed', 'The scan can miss things or misread a page, so open each one and record what you see.'),
     ('check', 'Check removals the brokers claim', 'They say you are gone. It counts as verified when you have looked.'),
     ('stuck', 'Unblock requests that hit a wall', 'These will not move without you: a refusal, a dead address, an ID demand or silence after a reminder.'),
 ]
@@ -106,7 +106,7 @@ def next_step(row, consent=True, letter=None):
         url = web_address(row['rights_url'])
         return _step('ready', 'form', 'Fill in their form', 'Your answers are ready to paste, but nothing is submitted yet. You fill in their form and press submit there.', url)
     if status == 'review':
-        why = {'name_seen': 'The scan saw your last name on the page. It may be a namesake.',
+        why = {'name_seen': 'The scan saw your last name on the page.',
                'name_not_seen': 'The scan did not see your last name. The page may be incomplete.',
                'blocked': 'The site blocked the scan or could not be read.'}.get(row['suggestion'], 'An assistant found no listing. Only you can confirm that.')
         return _look('review', row, why)

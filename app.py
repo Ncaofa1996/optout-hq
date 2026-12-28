@@ -286,8 +286,8 @@ def _scan(targets, profile):
                     SCAN['blocked'] += 1
             else:
                 hit = bool(family) and family in text
-                # Only a hint. A namesake or "no results for Ann Miller" contains the name,
-                # and a dead page does not, so a person looks and decides.
+                # Only a hint. "No results for Ann Miller" contains the name and a dead page
+                # does not, so a person looks and decides.
                 seen, why = ('name_seen', 'name seen on the page') if hit else ('name_not_seen', 'name not seen on the page')
                 if hit:
                     with SCAN_LOCK:
