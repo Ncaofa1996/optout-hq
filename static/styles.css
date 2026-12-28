@@ -271,6 +271,15 @@ body.locked { overflow: hidden; }
 h1, h2, h3, b, p, dd, .step-title { overflow-wrap: anywhere; }
 .steps li > div, .step summary > .step-title { min-width: 0; }
 
+/* first 15 sites */
+.sites { list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 12px; }
+.site h2 { font-size: 16px; margin: 0; }
+.site p { margin: 8px 0; }
+.site .seen { font-size: 13px; }
+.site .btn .pill { margin-left: 4px; }
+.warn { background: var(--warn-soft); color: #6b4606; border-radius: 10px; padding: 10px 12px; }
+.btn.chosen { background: var(--accent-soft); border-color: #a5b4fc; color: var(--accent); }
+
 @media (max-width: 900px) {
   .topbar { gap: 12px; padding: 0 14px; }
   #nav { overflow-x: auto; white-space: nowrap; scrollbar-width: none; }

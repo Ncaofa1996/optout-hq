@@ -290,23 +290,25 @@ Ohio has [no comprehensive consumer privacy law](https://www.recordinglaw.com/us
 
 Work from the top. One request often covers a whole family of sites, but check each site before closing it. Routes come from the Optery directory, the engine’s broker list and EasyOptOuts’ guides. Recheck each one on the day you use it.
 
-| # | Broker | Route | What to expect |
-| --- | --- | --- | --- |
-| 1 | PeopleConnect: Intelius, TruthFinder, Instant Checkmate, ZabaSearch | [Suppression page](https://suppression.peopleconnect.us/login) | Email or text code |
-| 2 | [Spokeo](https://easyoptouts.com/guides/how-to-remove-yourself-from-spokeo) | [Form](https://www.spokeo.com/optout) | CAPTCHA and an emailed link, once per listing |
-| 3 | ThatsThem | [Form](https://thatsthem.com/optout) | Check it even after Spokeo |
-| 4 | [Whitepages](https://easyoptouts.com/guides/how-to-remove-yourself-from-whitepages) | [Form](https://www.whitepages.com/suppression-requests) | An automated call to your phone, once per listing |
-| 5 | BeenVerified, with PeopleLooker, NeighborWho, Ownerly, NumberGuru, Bumper | [Form](https://www.beenverified.com/svc/optout/search/comprehensive_optouts) | One company, several sites |
-| 6 | [MyLife](https://easyoptouts.com/guides/how-to-remove-yourself-from-mylife) | [Form](https://www.mylife.com/privacyrequest) | Emailed code and CAPTCHA. Select Ohio |
-| 7 | [CheckPeople](https://easyoptouts.com/guides/how-to-remove-yourself-from-checkpeople), FreePeopleSearch, Information.com, PublicRecord.com, Unmask | Phone, or an email letter | Forms broken. Five separate requests |
-| 8 | Ohio Resident Database | [Form](https://www.ohioresidentdatabase.com/opt-out) | Needs your listing’s address |
-| 9 | InfoTracer | [Form](https://infotracer.com/optout/) | Not yet tried |
-| 10 | Veripages | [Form](https://veripages.com/inner/control-privacy) | On the Dishonorable list |
-| 11 | SpyFly | [Form](https://www.spyfly.com/help-center/privacy-requests) or email letter | Not yet tried |
-| 12 | Nuwber | Email letter | Not yet tried |
-| 13 | OpenPeopleSearch | [Form](https://openpeoplesearch.com/Consumer) | Confirms the opt-out, not the deletion |
-| 14 | GladIKnow | [Form](https://gladiknow.com/opt-out) | Not yet tried |
-| 15 | Acxiom | [Form](https://www.acxiom.com/optout/) | Marketing data, so there is no public listing to check |
+The app shows this list under **First 15**, from `first_batch.py`. The last column is a test on 28 December 2026: each page was opened with no name entered and nothing submitted.
+
+| # | Broker | Route | What to expect | Test |
+| --- | --- | --- | --- | --- |
+| 1 | PeopleConnect: Intelius, TruthFinder, Instant Checkmate, US Search | [Page](https://suppression.peopleconnect.us/login) | Enter an email address, then follow the link they send. It hides your report when somebody searches your name. It does not delete your data. | Opened |
+| 2 | Spokeo | [Page](https://www.spokeo.com/optout) | Paste the address of your listing. Expect a CAPTCHA and an emailed link, once for each listing. | Not readable from the test browser |
+| 3 | ThatsThem | [Page](https://thatsthem.com/optout) | The form requires your street address, phone and email. Give only what your listing already shows. Check it even after Spokeo. | Opened |
+| 4 | Whitepages | [Page](https://www.whitepages.com/suppression-requests) | Expect an automated call to your phone, once for each listing. | Not readable from the test browser |
+| 5 | BeenVerified: PeopleLooker, NeighborWho, Ownerly, NumberGuru, Bumper | [Page](https://www.beenverified.com/svc/optout/search/comprehensive_optouts) | One company with several sites. Check each site afterwards. | Not readable from the test browser |
+| 6 | MyLife | [Page](https://www.mylife.com/privacyrequest) | The form requires your birth year, ZIP code, an email check and a CAPTCHA. For states without a privacy law, they say they accept requests at their own discretion. | Opened |
+| 7 | CheckPeople. FreePeopleSearch, Information.com, PublicRecord.com and Unmask each need their own request | [Page](https://checkpeople.com/opt-out) | Enter an email address, then follow the link they send. A guide reported this form broken in October 2026. If it fails, send the letter instead. | Opened |
+| 8 | Ohio Resident Database | [Page](https://www.ohioresidentdatabase.com/opt-out) | You need the address of your listing. | Not readable from the test browser |
+| 9 | InfoTracer | [Page](https://infotracer.com/optout/) | Nobody has tried this one yet. | Not readable from the test browser |
+| 10 | Veripages | [Page](https://veripages.com/inner/control-privacy) | Press "Start removal process", then confirm by email. Online they remove one record. For more, write to the support address on the page. | Opened |
+| 11 | SpyFly | [Page](https://www.spyfly.com/help-center/privacy-requests) | Use the form, or send the letter. | Not readable from the test browser |
+| 12 | Nuwber | [Page](https://nuwber.com/removal/link) | Paste the address of your listing, or send the letter. | Not readable from the test browser |
+| 13 | OpenPeopleSearch | [Page](https://openpeoplesearch.com/Consumer) | Choose your state first. They confirm the opt-out, not a deletion. | Opened |
+| 14 | GladIKnow | [Page](https://gladiknow.com/opt-out) | You must choose a state, and only some are offered. Never choose a state you do not live in. | Opened. **Ohio is not offered** |
+| 15 | Acxiom | [Page](https://www.acxiom.com/optout/) | Choose addresses, phones and emails, then answer the email they send. This is marketing data, so there is no public listing to check. | Opened |
 
 **Try once by hand, expect a refusal:** FastPeopleSearch, TruePeopleSearch, FamilyTreeNow, PeopleFinders, USPhoneBook, Spy Dialer, Advanced Background Checks. If one refuses, log it and move on. Always give your real state.
 

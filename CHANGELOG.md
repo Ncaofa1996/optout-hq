@@ -6,6 +6,16 @@ are grouped by the date they reached `main`. What comes next is in the
 
 ## 28 December 2026
 
+### First 15 sites
+
+- A new **First 15** page lists the sites where strangers are most likely to find you: where
+  to ask, what each one wants, and what you found, with the date. A check counts for 120 days.
+- Every page was opened once by the project, with no name entered and nothing submitted.
+  Eight opened. Five turned the test browser away, and two could not be opened from it.
+- **GladIKnow does not offer Ohio in its form.** The app warns about that, and about seven sites
+  that are reported to turn away people in states without a privacy law.
+- Each person's database gets a new table. The app saves a copy of the database first.
+
 ### Profiles without a city
 
 Found by running an invented Ohio resident through the whole app.

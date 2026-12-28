@@ -47,13 +47,19 @@ CREATE TABLE IF NOT EXISTS scans (
     blocked INTEGER,
     note TEXT
 );
+CREATE TABLE IF NOT EXISTS site_checks (
+    site TEXT PRIMARY KEY,
+    at REAL NOT NULL,
+    result TEXT NOT NULL,
+    note TEXT
+);
 """
 
 
 # Columns added since the first version. Older databases get them on opening.
 ADDED = {'verdict_by': 'TEXT', 'suggestion': 'TEXT', 'suggestion_at': 'REAL', 'suggestion_why': 'TEXT'}
 SCAN_NOTE = 'auto scan: '
-VERSION = 2      # raise this, and add a step to _upgrade, whenever saved data changes shape
+VERSION = 3      # raise this, and add a step to _upgrade, whenever saved data changes shape
 
 
 def _db_path():
@@ -238,6 +244,20 @@ def proof_pairs():
                           'days': round((last_after['ts'] - earlier[-1]['ts']) / 86400, 1)})
     pairs.sort(key=lambda p: p['after']['ts'], reverse=True)
     return pairs
+
+
+def site_checks():
+    """What the person found on the first 15 sites: {site: {at, result, note}}."""
+    with LOCK, _open() as conn:
+        return {r['site']: dict(r) for r in conn.execute('SELECT * FROM site_checks')}
+
+
+def set_site_check(site, result, note=''):
+    """Record a check, or remove it when there is no result."""
+    with LOCK, _open() as conn:
+        conn.execute('DELETE FROM site_checks WHERE site = ?', (site,))
+        if result:
+            conn.execute('INSERT INTO site_checks (site, at, result, note) VALUES (?,?,?,?)', (site, time.time(), result, note))
 
 
 def add_scan(checked, found, blocked, note=''):

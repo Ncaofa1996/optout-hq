@@ -82,6 +82,7 @@ when you no longer need them: they hold the same personal history.
 | `coverage.py` | Compares your list with EasyOptOuts and Optery's public directory |
 | `static/` | Single-page UI (HTML/CSS/JS, hash routing) |
 | `vendor/fuck_data_brokers/` | Unmodified upstream engine, LICENSE kept (commit in `vendor/UPSTREAM.md`) |
+| `first_batch.py` | The first 15 sites, and which ones leave out your state |
 | `steps.py` | The next step for every broker, and the dashboard's answers |
 | `docs/` | The master plan and the design of the dashboard |
 | `tests/` | Tests for the safety rules; `OPTOUT_HQ_DATA` points them at a temporary folder |
@@ -92,6 +93,8 @@ when you no longer need them: they hold the same personal history.
 
 - **Dashboard**: what needs my attention, what was completed, and what is next. No
   information is more than three clicks away.
+- **First 15**: the sites where strangers are most likely to find you, with your own dated
+  check of each. You open the pages; the app fills in and submits nothing.
 - **Profile**: name, email, city, state, place (which privacy law the letters cite).
   The place is worked out from the state. Where the engine has no law to quote,
   such as Ohio, `engine.py` gives its "Another US state" letter wording that rests

@@ -298,6 +298,38 @@ function pagesHtml(act, page, total, size) {
     : all.map(n => `<button class="btn small" data-act="${act}" data-page="${n}" ${n === page ? 'aria-current="page"' : ''}>${n}</button>`).join('')}</nav>`;
 }
 
+/* The first 15 sites. The page is opened by the person, in their own browser. */
+async function viewFirst() {
+  const d = await api('/api/first');
+  const next = d.sites.find(s => s.due);
+  const card = s => {
+    const mark = 'site:' + s.id;
+    const main = next && s.id === next.id && !STATE.opened.has(mark);
+    const choice = (result, text) => `<button class="btn small ${s.result === result ? 'chosen' : ''}" data-act="site-result" data-site="${esc(s.id)}" data-name="${esc(s.name)}" data-result="${result}" ${s.result === result ? 'aria-pressed="true"' : ''}>${text}</button>`;
+    return `<li class="card site" id="site-${esc(s.id)}">
+      <div class="spread"><h2>${s.number}. ${esc(s.name)}</h2>
+        ${s.result ? `<span class="pill ${{ works: 'claimed', submitted: 'verified' }[s.result] || 'refused'}">${esc(s.label)}, ${esc(fmtDate(s.at))}</span>` : '<span class="pill new">Not checked by you</span>'}</div>
+      ${s.covers ? `<p class="muted">Also: ${esc(s.covers)}</p>` : ''}
+      ${s.left_out ? `<p class="warn"><b>${esc(d.region)} was not in their list of states.</b> Look once in case that changed. Never choose a state you do not live in.</p>` : ''}
+      ${s.result && s.due ? `<p class="warn">Your check is more than ${d.stale_days} days old. Look again.</p>` : ''}
+      <p>${esc(s.expect)}</p>
+      <p class="muted seen">Test by the project on ${esc(d.seen_on)}, with no name entered: ${esc(s.saw)}</p>
+      <div class="row"><a class="btn ${main ? 'primary' : ''}" target="_blank" rel="noopener noreferrer" href="${esc(s.url)}" data-opened="${esc(mark)}">Open the page</a></div>
+      <div class="section-title">What did you find?</div>
+      <div class="row">${choice('works', 'It works')}${choice('submitted', 'I submitted my request')}${choice('refuses', 'It refuses my state')}${choice('broken', 'It is broken')}
+        ${s.result ? `<button class="btn small ghost" data-act="site-result" data-site="${esc(s.id)}" data-result="">Clear</button>` : ''}</div>
+      ${s.brokers.length ? `<div class="section-title">On your broker list</div>
+      <div class="row">${s.brokers.map(b => `<button class="btn small" data-act="open-broker" data-key="${esc(b.key)}">${esc(b.name)} ${pill(b.status, b.status_label)}</button>`).join('')}</div>` : ''}
+    </li>`;
+  };
+  return `<div class="page-head"><h1>First 15 sites</h1>
+    <p>Strangers are most likely to find you on these. Open each page, follow its steps, and record what happened. The app never fills in or submits anything.</p></div>
+  <div class="card" style="margin-bottom:14px"><div class="spread"><b>${d.done} of ${d.total} done</b><span class="muted">A check counts for ${d.stale_days} days</span></div>
+    <div class="progress" style="margin-top:8px"><div style="width:${100 * d.done / d.total}%"></div></div></div>
+  <p class="muted">A request you submit on one of these pages is counted here, not under "Requests sent". Before you give a site more than your listing already shows, ask whether it is worth it.</p>
+  <ol class="sites">${d.sites.map(card).join('')}</ol>`;
+}
+
 async function viewHistory() {
   const data = await api('/api/history?page=' + STATE.history.page);
   return `<div class="page-head"><h1>Full history</h1><p>${data.total} entries, newest first.</p></div>
@@ -774,6 +806,7 @@ async function openBroker(key) {
       </div>
       <div class="row" style="margin-bottom:8px">${pill(r.status, r.status_label)}
         <span class="muted">${esc(r.words || '')}</span></div>
+      ${r.warning ? `<p class="warn">${esc(r.warning)}</p>` : ''}
       ${stepHtml(r)}
 
       <section class="level" aria-labelledby="level-2">
@@ -890,12 +923,13 @@ async function render() {
   else if (STATE.view === 'exposure') view.innerHTML = await viewExposure();
   else if (STATE.view === 'removals') view.innerHTML = await viewRemovals();
   else if (STATE.view === 'brokers') view.innerHTML = await viewBrokers();
+  else if (STATE.view === 'first') view.innerHTML = await viewFirst();
   else if (STATE.view === 'history') view.innerHTML = await viewHistory();
 }
 
 function route() {
   const hash = (location.hash || '#/dashboard').replace('#/', '');
-  STATE.view = ['dashboard', 'exposure', 'removals', 'brokers', 'history'].indexOf(hash) >= 0 ? hash : 'dashboard';
+  STATE.view = ['dashboard', 'exposure', 'removals', 'brokers', 'history', 'first'].indexOf(hash) >= 0 ? hash : 'dashboard';
   STATE.filters.page = 1;
   STATE.dir.page = 1;
   STATE.history.page = 1;
@@ -924,6 +958,14 @@ async function act(name, node, ev) {
       const part = $('#' + node.dataset.to);
       part.scrollIntoView();
       return part.focus({ preventScroll: true });
+    }
+    if (name === 'first-sites') { location.hash = '#/first'; return; }
+    if (name === 'site-result') {
+      const { site, result } = node.dataset;
+      if (result === 'submitted' && !confirm(`Did you submit a request to ${node.dataset.name} yourself, on their website?\n\nOpening the page does not count. Choose OK only if you finished their steps.`)) return;
+      await api('/api/first', { site, result, confirmed: result === 'submitted' });
+      toast(result ? 'Saved with today\'s date.' : 'Your check was cleared.');
+      return reload();
     }
     if (name === 'history-page') { STATE.history.page = +node.dataset.page; await render(); return scrollTo(0, 0); }
     if (name === 'show-list') {
@@ -1129,6 +1171,7 @@ document.addEventListener('click', (ev) => {
   if (opened) {                  // the link opens as usual; then "I sent it" becomes the main button
     STATE.opened.add(opened.dataset.opened);
     const key = STATE.drawerKey;
+    if (STATE.view === 'first' && !key) opened.classList.remove('primary');
     setTimeout(() => { if (key && STATE.drawerKey === key && !($('#reply-text') || {}).value) openBroker(key); }, 300);
     return;
   }
@@ -1154,7 +1197,7 @@ document.addEventListener('keydown', (ev) => {
 window.addEventListener('hashchange', route);
 window.addEventListener('DOMContentLoaded', async () => {
   const hash = (location.hash || '#/dashboard').replace('#/', '');
-  if (['dashboard', 'exposure', 'removals', 'brokers', 'history'].indexOf(hash) >= 0) STATE.view = hash;
+  if (['dashboard', 'exposure', 'removals', 'brokers', 'history', 'first'].indexOf(hash) >= 0) STATE.view = hash;
   await reload();
   if (!STATE.overview.profile) openProfile();
 });
