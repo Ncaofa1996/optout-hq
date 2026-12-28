@@ -39,8 +39,9 @@ def take(state, found):
             state['brokers'][key].pop('moved_from', None)
             state['brokers'][key].pop('moved_to', None)
         state['brokers'][key].pop('left_out', None)
-        if 'request_subject' not in broker:
-            state['brokers'][key].pop('request_subject', None)
+        for field in ('request_subject', 'language'):
+            if field not in broker:
+                state['brokers'][key].pop(field, None)
         if not broker.get('email'):
             records.clear_mail(state, lambda item, k=key: item['ref'] in state['requests'] and state['requests'][item['ref']]['broker'] == k, sent=False)
     state['lists'] = registry.shipped()  # the lists this copy was brought up to date with: see keep_current
@@ -195,7 +196,7 @@ def add_broker(state, name, email, website='', by_assistant=False):
                 del broker['unseen']
                 return key
     key = 'me-' + secrets.token_hex(4)
-    state['brokers'][key] = {'name': name, 'email': email, 'website': str(website).strip(), 'rights_url': '', 'source': 'added by an assistant' if by_assistant else 'added by you', **({'unseen': True} if by_assistant else {})}
+    state['brokers'][key] = {'name': name, 'email': email, 'website': ' '.join(addresses.printable(website).split()), 'rights_url': '', 'source': 'added by an assistant' if by_assistant else 'added by you', **({'unseen': True} if by_assistant else {})}
     return key
 
 

@@ -9,7 +9,9 @@ summary ONLY when it did something: empty stdout means a silent run.
 import sys
 from pathlib import Path
 
-ROOT = Path.home() / 'optout-hq'
+ROOT = Path(__file__).resolve().parent
+if not (ROOT / 'engine.py').exists():        # a wrapper that runs this file's text has its own path
+    ROOT = Path.home() / 'optout-hq'
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
@@ -18,6 +20,10 @@ import people  # noqa: E402
 import store   # noqa: E402
 
 DRAFT_TARGET = 5   # letters kept waiting to send
+# Only these kinds are drafted without you asking, in this order: they publish
+# people's details. Writing to marketing and advertising companies gives them your
+# name and email, so that stays your choice on the Removals page.
+SCOPE = ('people-search', 'public-records')
 
 
 def main():
@@ -36,17 +42,21 @@ def main():
     if chased['complaint_count']:
         lines.append(f"{chased['complaint_count']} request(s) are at the complaint stage")
 
-    reqs = engine.requests()
-    waiting = sum(1 for r in reqs.values() if r.get('state') == 'draft' and not r.get('form'))
-    need = max(0, DRAFT_TARGET - waiting)
-    if need:
+    kinds = {b['key']: b['type'] for b in engine.catalogue()}
+    waiting = sum(1 for r in engine.requests().values()
+                  if r.get('state') == 'draft' and not r.get('form') and kinds.get(r['broker']) in SCOPE)
+    made = []
+    for kind in SCOPE:
+        need = DRAFT_TARGET - waiting - len(made)
+        if need <= 0:
+            break
         try:
-            made = engine.draft_letters(limit=need)
+            made += engine.draft_letters(limit=need, kind=kind)
         except Exception as problem:      # engine refusals are plain words, keep them short
-            made = []
             lines.append('drafting stopped: ' + str(problem).splitlines()[0][:160])
-        if made:
-            lines.append(f"{len(made)} new letter(s) drafted")
+            break
+    if made:
+        lines.append(f"{len(made)} new letter(s) drafted")
 
     if lines:
         summary = '; '.join(lines)

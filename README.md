@@ -57,6 +57,16 @@ Git repository at `github.com/Ncaofa1996/optout-hq` (public). `data/` and
 `data_sources/optery_reports/` are gitignored — personal info, requests,
 replies and screenshots never leave this Mac.
 
+## Your data: back up, restore, upgrade
+
+Everything personal is in `data/`, readable only by your account. With the app
+stopped, copy that folder to back it up, and copy it back to restore it.
+
+When an update changes the saved format, the app first copies each person's
+database beside it as `app.before-upgrade-<date>.db`. To go back, stop the app,
+switch to the older version and rename that copy to `app.db`. Delete old copies
+when you no longer need them: they hold the same personal history.
+
 ## Layout
 
 | File | What it does |
@@ -99,14 +109,18 @@ replies and screenshots never leave this Mac.
   `done`). **Verified gone** means you looked after the request and it was not
   there. **Still listed** means you looked and it was. "No record" is what they
   said they hold.
+- An opt-out without a deletion is shown as **Opt-out only, deletion unconfirmed**.
 
 ## Daily routine
 
-`~/optout-hq/optout_daily.py` (versioned) runs on a Hermes cron (`optout-hq-daily`,
-08:00 daily, `no_agent`, job `4d3cab834cf8`): it chases overdue requests with
-the engine and tops the draft queue back up to 5 letters. It prints a one-line
-summary only when it did something, so a quiet day delivers nothing. It talks
-to the engine directly, so the web server does not need to be running.
+`optout_daily.py` (versioned) runs on a Hermes cron (`optout-hq-daily`, 08:00
+daily, `no_agent`, job `4d3cab834cf8`): it chases overdue requests with the
+engine and keeps 5 people-search or public-records letters ready. It never
+drafts to marketing or advertising companies by itself, because a letter gives
+them your name and email; do that from the Removals page if you want it. It
+prints a one-line summary only when it did something, so a quiet day delivers
+nothing. It talks to the engine directly, so the web server does not need to be
+running, and it finds the app from its own folder.
 
 Hermes `no_agent` scripts must live inside `~/.hermes/scripts`, so
 `~/.hermes/scripts/optout_daily.py` is a one-line wrapper that runs the tracked
@@ -128,9 +142,9 @@ pairs the latest before that precedes the latest after for each broker, the
 Exposure Report shows them side by side with the number of days between them,
 and `/api/report` prints the same pairs.
 
-The shot response carries `blocked` (from `shots.page_text`): if the page was a
-Cloudflare wall the app says so, because a screenshot of a block page proves
-nothing.
+If the page was a Cloudflare wall, the picture is kept as `blocked` and never
+used in a pair, because a screenshot of a block page proves nothing. Screenshots
+are only taken of public pages on the broker's own site.
 
 ## Coverage comparison
 

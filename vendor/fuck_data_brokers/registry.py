@@ -43,6 +43,7 @@ def reader(prefix, source, good, columns, rights_of):
         at, brokers = [column(test) for test in columns], {}
         for row in rows:
             number, name, mail, site, rights = (cell(row, index) for index in at)
+            site, rights = (addresses.printable(page).strip() for page in (site, rights))  # shown and opened: kept without what cannot be seen
             if good(number) and name.split():
                 brokers[prefix + number.lower()] = {'name': ' '.join(addresses.printable(name).split())[:200], 'email': addresses.clean_email(mail), 'website': site[:300], 'rights_url': rights_of(rights, site[:300]), 'source': source}
         return brokers
@@ -166,6 +167,8 @@ def read_more(problems=None):
                 # Some published email routes specify the wording to use in the subject (issue 24).
                 if group in ('brokers', 'carriers') and email and entry.get('request_subject'):
                     brokers[key]['request_subject'] = ' '.join(addresses.printable(entry['request_subject']).split())[:150]
+                if group == 'brokers' and entry.get('language') == 'de':
+                    brokers[key]['language'] = 'de'
             elif problems is not None:
                 if not name_key(name):
                     reason = 'it has no name'
