@@ -198,7 +198,7 @@ def set_verdict(broker, verdict, note=None, by='person'):
 
 def set_suggestion(broker, suggestion, why):
     """What the scan noticed: name_seen, name_not_seen or blocked. Never a verdict:
-    a namesake, a "no results" page and a dead page can all look like an answer."""
+    a "no results" page and a dead page can both look like an answer."""
     with LOCK, _open() as conn:
         conn.execute('INSERT INTO extras (broker, suggestion, suggestion_at, suggestion_why) VALUES (?,?,?,?) '
                      'ON CONFLICT(broker) DO UPDATE SET suggestion=excluded.suggestion, '
